@@ -544,16 +544,19 @@ static char NSOperationNameKey;
 }
 
 - (void)dealloc {
-    if (_internal->_state == NSOperationStateExecuting)
+    if (_internal != nil)
     {
-        DEBUG_BREAK();
+        if (_internal->_state == NSOperationStateExecuting)
+        {
+            DEBUG_BREAK();
+        }
+        [self removeObserver:_internal forKeyPath:@"isExecuting"];
+        [self removeObserver:_internal forKeyPath:@"isReady"];
+        [self removeObserver:_internal forKeyPath:@"isFinished"];
+        _internal->_operation = nil;
+        [_internal release];
+        _internal = nil;
     }
-    [self removeObserver:_internal forKeyPath:@"isExecuting"];
-    [self removeObserver:_internal forKeyPath:@"isReady"];
-    [self removeObserver:_internal forKeyPath:@"isFinished"];
-    _internal->_operation = nil;
-    [_internal release];
-    _internal = nil;
     [super dealloc];
 }
 

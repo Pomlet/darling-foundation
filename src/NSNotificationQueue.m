@@ -12,6 +12,7 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSNotification.h>
+#import <Foundation/NSValue.h>
 
 static NSString *NSDefaultNotificationQueue = @"NSDefaultNotificationQueue";
 
@@ -40,7 +41,7 @@ static NSString *NSDefaultNotificationQueue = @"NSDefaultNotificationQueue";
     self = [super init];
     if (self)
     {
-        _notificationCenter = [notificationCenter retain];
+        _notificationCenter = [(notificationCenter ?: [NSNotificationCenter defaultCenter]) retain];
         _asapQueue = [[NSMutableArray alloc] init];
         _asapObs = nil;
         _idleQueue = [[NSMutableArray alloc] init];
@@ -61,6 +62,22 @@ static NSString *NSDefaultNotificationQueue = @"NSDefaultNotificationQueue";
     [self enqueueNotification:notification postingStyle:postingStyle coalesceMask:NSNotificationCoalescingOnName | NSNotificationCoalescingOnSender forModes:@[NSDefaultRunLoopMode]];
 }
 
+static void removePendingNotification(NSMutableArray *queue, NSUInteger index)
+{
+    NSMutableDictionary *entry = [[queue objectAtIndex:index] retain];
+    CFRunLoopObserverRef observer = [[entry objectForKey:@"observer"] pointerValue];
+    [entry removeObjectForKey:@"observer"];
+    [queue removeObjectAtIndex:index];
+    if (observer != NULL)
+    {
+        // The pending entry owns the observer's create reference. Invalidation
+        // releases its context, including the retained notification and sender.
+        CFRunLoopObserverInvalidate(observer);
+        CFRelease(observer);
+    }
+    [entry release];
+}
+
 static BOOL coalesceNotification(NSNotification *notification, NSUInteger coalesceMask, NSMutableArray *array, BOOL remove)
 {
     if (coalesceMask == NSNotificationNoCoalescing)
@@ -70,8 +87,11 @@ static BOOL coalesceNotification(NSNotification *notification, NSUInteger coales
 
     NSString *name = notification.name;
     id object = notification.object;
-    for (NSNotification *notif in array)
+    BOOL found = NO;
+    for (NSUInteger index = [array count]; index > 0;)
     {
+        NSDictionary *entry = [array objectAtIndex:--index];
+        NSNotification *notif = [entry objectForKey:@"notification"];
         if ((coalesceMask & NSNotificationCoalescingOnName) &&
             ![notif.name isEqualToString:name])
         {
@@ -85,24 +105,43 @@ static BOOL coalesceNotification(NSNotification *notification, NSUInteger coales
 
         if (remove)
         {
-            [array removeObject:notif];
+            removePendingNotification(array, index);
+            found = YES;
         }
-        return YES;
+        else
+        {
+            return YES;
+        }
     }
 
-    return NO;
+    return found;
 }
 
-static void postNotifications(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
+static void postNotification(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
 {
-    NSMutableArray *queue = (NSMutableArray *)info;
-    while ([queue count])
+    NSDictionary *context = [(NSDictionary *)info retain];
+    NSMutableArray *queue = [context objectForKey:@"notifications"];
+    NSNotificationCenter *center = [context objectForKey:@"center"];
+    NSDictionary *entry = [context objectForKey:@"entry"];
+    NSUInteger index = [queue indexOfObjectIdenticalTo:entry];
+    if (index == NSNotFound)
     {
-        // Investigate: where is the _notificationCenter used?
-        // it does not seem to be referenced out side of init/dealloc...
-        // would have expected it to be used here
-        [[NSNotificationCenter defaultCenter] postNotification:[queue firstObject]];
-        [queue removeObjectAtIndex:0];
+        [context release];
+        return;
+    }
+
+    // Each observer belongs to one pending item and its requested modes.
+    // Remove that item before observers can cancel or enqueue notifications.
+    NSNotification *notification = [[entry objectForKey:@"notification"] retain];
+    @try
+    {
+        removePendingNotification(queue, index);
+        [center postNotification:notification];
+    }
+    @finally
+    {
+        [notification release];
+        [context release];
     }
 }
 
@@ -147,6 +186,18 @@ static void postNotifications(CFRunLoopObserverRef observer, CFRunLoopActivity a
 
     CFRunLoopObserverRef observer = NULL;
     CFRunLoopRef rl = CFRunLoopGetCurrent();
+    CFIndex order = 0;
+    NSMutableDictionary *entry = nil;
+    if (postingStyle != NSPostNow)
+    {
+        NSArray *pending = postingStyle == NSPostWhenIdle ? _idleQueue : _asapQueue;
+        NSDictionary *last = [pending lastObject];
+        // Common-mode observers can be installed in set order. Preserve FIFO
+        // with an order that increases among this queue's pending items.
+        order = last ? [[last objectForKey:@"order"] integerValue] + 1 : 0;
+        entry = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            notification, @"notification", @(order), @"order", nil];
+    }
     CFRunLoopObserverContext ctx = {
         .version = 0,
         .retain = &CFRetain,
@@ -156,30 +207,28 @@ static void postNotifications(CFRunLoopObserverRef observer, CFRunLoopActivity a
     switch (postingStyle)
     {
         case NSPostWhenIdle:
-            ctx.info = _idleQueue;
-            [_idleQueue addObject:notification];
-            observer = CFRunLoopObserverCreate(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, false, 0, &postNotifications, &ctx);
+            ctx.info = @{@"notifications": _idleQueue, @"center": _notificationCenter, @"entry": entry};
+            [_idleQueue addObject:entry];
+            observer = CFRunLoopObserverCreate(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, false, order, &postNotification, &ctx);
+            [entry setObject:[NSValue valueWithPointer:observer] forKey:@"observer"];
             for (NSString *mode in modes)
             {
                 CFRunLoopAddObserver(rl, observer, (CFStringRef)mode);
             }
             break;
         case NSPostASAP:
-            ctx.info = _asapQueue;
-            [_asapQueue addObject:notification];
-            observer = CFRunLoopObserverCreate(kCFAllocatorDefault, kCFRunLoopAllActivities, false, 0, &postNotifications, &ctx);
+            ctx.info = @{@"notifications": _asapQueue, @"center": _notificationCenter, @"entry": entry};
+            [_asapQueue addObject:entry];
+            observer = CFRunLoopObserverCreate(kCFAllocatorDefault, kCFRunLoopAllActivities, false, order, &postNotification, &ctx);
+            [entry setObject:[NSValue valueWithPointer:observer] forKey:@"observer"];
             for (NSString *mode in modes)
             {
                 CFRunLoopAddObserver(rl, observer, (CFStringRef)mode);
             }
             break;
         case NSPostNow:
-            postNotifications(NULL, 0, [NSMutableArray arrayWithObject:notification]);
+            [_notificationCenter postNotification:notification];
             break;
-    }
-    if (observer != NULL)
-    {
-        CFRelease(observer);
     }
 }
 
@@ -192,6 +241,14 @@ static void postNotifications(CFRunLoopObserverRef observer, CFRunLoopActivity a
 
 - (void)_flushNotificationQueue
 {
+    while ([_asapQueue count])
+    {
+        removePendingNotification(_asapQueue, [_asapQueue count] - 1);
+    }
+    while ([_idleQueue count])
+    {
+        removePendingNotification(_idleQueue, [_idleQueue count] - 1);
+    }
     [_asapQueue release];
     [_idleQueue release];
     _asapQueue = nil;

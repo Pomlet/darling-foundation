@@ -57,6 +57,8 @@ static void deliverToObserver(CFNotificationCenterRef center, void *observer, CF
 
 @implementation NSDistributedNotificationCenter
 
+@synthesize suspended = _suspended;
+
 + (NSDistributedNotificationCenter *)notificationCenterForType:(NSDistributedNotificationCenterType)notificationCenterType
 {
 	if (![notificationCenterType isEqual:NSLocalNotificationCenterType])
@@ -135,6 +137,9 @@ static void deliverToObserver(CFNotificationCenterRef center, void *observer, CF
 	for (_NSDistributedNotificationRegistration *r in matching)
 		CFNotificationCenterRemoveObserver([self _center], r, NULL, NULL);
 	[matching release];
+
+	// Block registrations use NSNotificationCenter's observer storage.
+	[super removeObserver:observer name:aName object:anObject];
 }
 
 - (void)removeObserver:(id)observer

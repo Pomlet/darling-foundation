@@ -69,6 +69,7 @@ CF_PRIVATE
     waiter = nil;
     if (source != NULL)
     {
+        CFRunLoopSourceInvalidate(source);
         CFRelease(source);
         source = NULL;
     }
@@ -427,6 +428,12 @@ static void __NSThreadInfoPerformer(void *info)
     _NSThreadPerformInfo *performInfo = (_NSThreadPerformInfo *)info;
     @autoreleasepool {
         NSThread *t = [NSThread currentThread];
+        CFRunLoopSourceRef source = performInfo->source;
+        performInfo->source = NULL;
+        // A nested run loop must not deliver this request in another mode.
+        CFRunLoopSourceInvalidate(source);
+        CFRelease(source);
+
         [performInfo->target performSelector:performInfo->selector withObject:performInfo->argument];
         if (performInfo->waiter) // this check is to ensure that the signaled variable will not be stale (without interfering with a potentially dead object for the waiter)
         {

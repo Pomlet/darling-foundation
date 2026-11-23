@@ -309,7 +309,7 @@ static CFTypeRef NSRunLoopProvider(CFRunLoopRef rl)
         mode = NSDefaultRunLoopMode;
     }
 
-    CFRunLoopRunInMode((CFStringRef)mode, [limitDate timeIntervalSinceReferenceDate], true);
+    CFRunLoopRunInMode((CFStringRef)mode, [limitDate timeIntervalSinceNow], true);
 }
 
 

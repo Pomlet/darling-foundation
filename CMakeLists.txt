@@ -30,6 +30,8 @@ add_definitions(
 )
 
 set(foundation_sources
+	src/SwiftCompatibility.c
+	src/SwiftNewCompatibility.c
 	src/_DebugUtils.m
 	src/NSAppleScript.m
 	src/NSAddressCheckingResult.m

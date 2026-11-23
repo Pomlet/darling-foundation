@@ -779,7 +779,11 @@ static void __NSBundleMainBundleDealloc()
     // synchronize this entire block to prevent simultaneous loads
     @synchronized(self)
     {
-        if (![self isLoaded])
+        if ([self isLoaded])
+        {
+            loaded = true;
+        }
+        else
         {
             loaded = CFBundleLoadExecutableAndReturnError(_cfBundle, (CFErrorRef *)error);
             if (loaded)

@@ -26,6 +26,12 @@ enum {
 @property (class, readonly, copy) NSCharacterSet *capitalizedLetterCharacterSet;
 @property (class, readonly, copy) NSCharacterSet *symbolCharacterSet;
 @property (class, readonly, copy) NSCharacterSet *newlineCharacterSet;
+@property (class, readonly, copy) NSCharacterSet *URLUserAllowedCharacterSet API_AVAILABLE(macos(10.9), ios(7.0), watchos(2.0), tvos(9.0));
+@property (class, readonly, copy) NSCharacterSet *URLPasswordAllowedCharacterSet API_AVAILABLE(macos(10.9), ios(7.0), watchos(2.0), tvos(9.0));
+@property (class, readonly, copy) NSCharacterSet *URLHostAllowedCharacterSet API_AVAILABLE(macos(10.9), ios(7.0), watchos(2.0), tvos(9.0));
+@property (class, readonly, copy) NSCharacterSet *URLPathAllowedCharacterSet API_AVAILABLE(macos(10.9), ios(7.0), watchos(2.0), tvos(9.0));
+@property (class, readonly, copy) NSCharacterSet *URLQueryAllowedCharacterSet API_AVAILABLE(macos(10.9), ios(7.0), watchos(2.0), tvos(9.0));
+@property (class, readonly, copy) NSCharacterSet *URLFragmentAllowedCharacterSet API_AVAILABLE(macos(10.9), ios(7.0), watchos(2.0), tvos(9.0));
 + (NSCharacterSet *)characterSetWithRange:(NSRange)range;
 + (NSCharacterSet *)characterSetWithCharactersInString:(NSString *)string;
 + (NSCharacterSet *)characterSetWithBitmapRepresentation:(NSData *)data;

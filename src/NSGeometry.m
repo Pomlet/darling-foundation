@@ -304,6 +304,127 @@ NSRect NSIntegralRect(NSRect aRect)
 	return rect;
 }
 
+static CGFloat NSRoundTowardPlusInfinity(CGFloat value)
+{
+    return floor(value + 0.5);
+}
+
+static CGFloat NSRoundTowardMinusInfinity(CGFloat value)
+{
+    return ceil(value - 0.5);
+}
+
+static CGFloat NSFloorValue(CGFloat value)
+{
+    return floor(value);
+}
+
+static CGFloat NSCeilValue(CGFloat value)
+{
+    return ceil(value);
+}
+
+static CGFloat NSIntegralizeRectAttribute(CGFloat value,
+                                          NSAlignmentOptions options,
+                                          CGFloat (*inward)(CGFloat),
+                                          CGFloat (*outward)(CGFloat),
+                                          CGFloat (*nearest)(CGFloat))
+{
+    const CGFloat tolerance = 1.0 / 256.0;
+
+    if ((options & 0xFF0000ULL) != 0) {
+        CGFloat doubled = value * 2;
+        CGFloat roundedDoubled = NSRoundTowardPlusInfinity(doubled);
+        if (fabs(doubled - roundedDoubled) < 2 * tolerance)
+            return nearest(roundedDoubled / 2);
+        return nearest(value);
+    }
+
+    CGFloat rounded = NSRoundTowardPlusInfinity(value);
+    if (fabs(value - rounded) < tolerance)
+        return rounded;
+    return (options & 0xFFULL) != 0 ? inward(value) : outward(value);
+}
+
+NSRect NSIntegralRectWithOptions(NSRect rect, NSAlignmentOptions options)
+{
+    const NSAlignmentOptions minXMask =
+            NSAlignMinXInward | NSAlignMinXOutward | NSAlignMinXNearest;
+    const NSAlignmentOptions maxXMask =
+            NSAlignMaxXInward | NSAlignMaxXOutward | NSAlignMaxXNearest;
+    const NSAlignmentOptions widthMask =
+            NSAlignWidthInward | NSAlignWidthOutward | NSAlignWidthNearest;
+    const NSAlignmentOptions minYMask =
+            NSAlignMinYInward | NSAlignMinYOutward | NSAlignMinYNearest;
+    const NSAlignmentOptions maxYMask =
+            NSAlignMaxYInward | NSAlignMaxYOutward | NSAlignMaxYNearest;
+    const NSAlignmentOptions heightMask =
+            NSAlignHeightInward | NSAlignHeightOutward | NSAlignHeightNearest;
+    NSAlignmentOptions minXOptions = options & minXMask;
+    NSAlignmentOptions maxXOptions = options & maxXMask;
+    NSAlignmentOptions widthOptions = options & widthMask;
+    NSAlignmentOptions minYOptions = options & minYMask;
+    NSAlignmentOptions maxYOptions = options & maxYMask;
+    NSAlignmentOptions heightOptions = options & heightMask;
+    CGFloat (*verticalNearest)(CGFloat) =
+            (options & NSAlignRectFlipped) != 0
+                    ? NSRoundTowardMinusInfinity
+                    : NSRoundTowardPlusInfinity;
+    NSRect result = NSZeroRect;
+
+    if (minXOptions == 0) {
+        result.size.width = NSIntegralizeRectAttribute(
+                NSWidth(rect), widthOptions, NSFloorValue, NSCeilValue,
+                NSRoundTowardPlusInfinity);
+        result.origin.x = NSIntegralizeRectAttribute(
+                NSMaxX(rect), maxXOptions, NSFloorValue, NSCeilValue,
+                NSRoundTowardPlusInfinity) - NSWidth(result);
+    } else if (maxXOptions == 0) {
+        result.origin.x = NSIntegralizeRectAttribute(
+                NSMinX(rect), minXOptions, NSCeilValue, NSFloorValue,
+                NSRoundTowardPlusInfinity);
+        result.size.width = NSIntegralizeRectAttribute(
+                NSWidth(rect), widthOptions, NSFloorValue, NSCeilValue,
+                NSRoundTowardPlusInfinity);
+    } else {
+        result.origin.x = NSIntegralizeRectAttribute(
+                NSMinX(rect), minXOptions, NSCeilValue, NSFloorValue,
+                NSRoundTowardPlusInfinity);
+        result.size.width = NSIntegralizeRectAttribute(
+                NSMaxX(rect), maxXOptions, NSFloorValue, NSCeilValue,
+                NSRoundTowardPlusInfinity) - NSMinX(result);
+    }
+    if (result.size.width < 0)
+        result.size.width = 0;
+
+    if (minYOptions == 0) {
+        result.size.height = NSIntegralizeRectAttribute(
+                NSHeight(rect), heightOptions, NSFloorValue, NSCeilValue,
+                NSRoundTowardPlusInfinity);
+        result.origin.y = NSIntegralizeRectAttribute(
+                NSMaxY(rect), maxYOptions, NSFloorValue, NSCeilValue,
+                verticalNearest) - NSHeight(result);
+    } else if (maxYOptions == 0) {
+        result.origin.y = NSIntegralizeRectAttribute(
+                NSMinY(rect), minYOptions, NSCeilValue, NSFloorValue,
+                verticalNearest);
+        result.size.height = NSIntegralizeRectAttribute(
+                NSHeight(rect), heightOptions, NSFloorValue, NSCeilValue,
+                NSRoundTowardPlusInfinity);
+    } else {
+        result.origin.y = NSIntegralizeRectAttribute(
+                NSMinY(rect), minYOptions, NSCeilValue, NSFloorValue,
+                verticalNearest);
+        result.size.height = NSIntegralizeRectAttribute(
+                NSMaxY(rect), maxYOptions, NSFloorValue, NSCeilValue,
+                verticalNearest) - NSMinY(result);
+    }
+    if (result.size.height < 0)
+        result.size.height = 0;
+
+    return result;
+}
+
 void NSDivideRect(NSRect aRect, NSRect *slice, NSRect *remainder, CGFloat amount, NSRectEdge edge)
 {
 	static NSRect sRect;
@@ -575,4 +696,3 @@ NSRect NSRectFromString(NSString* string)
 	
 	return NSMakeRect(0, 0, 0, 0);
 }
-

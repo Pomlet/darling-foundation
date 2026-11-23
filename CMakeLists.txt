@@ -89,6 +89,8 @@ set(foundation_sources
 	src/NSFileManager.m
 	src/NSFilesystemItemRemoveOperation.m
 	src/NSFormatter.m
+	src/NSPort.m
+	src/NSPersonNameComponentsFormatter.m
 	src/NSFunctionExpression.m
 	src/NSGeometry.m
 	src/NSGrammarCheckingResult.m
@@ -155,7 +157,6 @@ set(foundation_sources
 	src/NSPlatform_posix.m
 	src/NSPlatform_darwin.m
 
-	src/NSPort.m
 	src/NSSocketPort.m
 	src/NSSocketPortNameServer.m
 	src/NSPortCoder.m

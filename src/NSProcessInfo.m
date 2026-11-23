@@ -7,6 +7,8 @@
 //
 
 #import <Foundation/NSProcessInfo.h>
+
+NSString * const NSProcessInfoPowerStateDidChangeNotification = @"NSProcessInfoPowerStateDidChangeNotification";
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
@@ -452,7 +454,6 @@ void __NSInitializeProcess(int argc,const char *argv[]) {
 #endif
 
 NSString *const NSProcessInfoThermalStateDidChangeNotification = @"NSProcessInfoThermalStateDidChangeNotification";
-NSString *const NSProcessInfoPowerStateDidChangeNotification = @"NSProcessInfoPowerStateDidChangeNotification";
 
 @interface _NSProcessActivityToken : NSObject {
     NSActivityOptions _options;

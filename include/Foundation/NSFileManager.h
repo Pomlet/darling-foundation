@@ -6,6 +6,12 @@
 
 #define NSFoundationVersionWithFileManagerResourceForkSupport 412
 
+typedef NS_ENUM(NSInteger, NSURLRelationship) {
+    NSURLRelationshipContains = 0,
+    NSURLRelationshipSame = 1,
+    NSURLRelationshipOther = 2
+};
+
 typedef NS_OPTIONS(NSUInteger, NSVolumeEnumerationOptions) {
     NSVolumeEnumerationSkipHiddenVolumes        = 1UL << 1,
     NSVolumeEnumerationProduceFileReferenceURLs = 1UL << 2
@@ -117,6 +123,8 @@ FOUNDATION_EXPORT NSFileAttributeKey const NSFileSystemFreeNodes;
 - (NSArray *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error;
 - (NSArray *)URLsForDirectory:(NSSearchPathDirectory)directory inDomains:(NSSearchPathDomainMask)domainMask;
 - (NSURL *)URLForDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain appropriateForURL:(NSURL *)url create:(BOOL)shouldCreate error:(NSError **)error;
+- (BOOL)getRelationship:(NSURLRelationship *)relationship ofDirectoryAtURL:(NSURL *)directoryURL toItemAtURL:(NSURL *)itemURL error:(NSError **)error;
+- (BOOL)getRelationship:(NSURLRelationship *)relationship ofDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain toItemAtURL:(NSURL *)itemURL error:(NSError **)error;
 - (NSURL *)containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier;
 - (BOOL)createDirectoryAtURL:(NSURL *)url withIntermediateDirectories:(BOOL)createIntermediates attributes:(NSDictionary *)attributes error:(NSError **)error;
 - (BOOL)createSymbolicLinkAtURL:(NSURL *)url withDestinationURL:(NSURL *)destURL error:(NSError **)error;

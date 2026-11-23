@@ -718,17 +718,100 @@ static NSError *_NSTrashUnavailableError(int err, NSURL *item)
     return dirUrl;
 }
 
-// The directory apps in an app group share, where macOS keeps it:
-// ~/Library/Group Containers/<identifier>. An application that holds no group entitlement still
-// gets the URL on macOS, and the directory is not created by this call (macOS 10.14 and 26).
-// An empty identifier names the Group Containers directory itself, as it does on macOS 10.14.
+- (BOOL)getRelationship:(NSURLRelationship *)relationship ofDirectoryAtURL:(NSURL *)directoryURL toItemAtURL:(NSURL *)itemURL error:(NSError **)error
+{
+    if (directoryURL == nil || itemURL == nil || relationship == NULL) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:EINVAL userInfo:nil];
+        return NO;
+    }
+    if (![directoryURL isFileURL] || ![itemURL isFileURL]) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError userInfo:nil];
+        return NO;
+    }
+
+    char directoryPath[PATH_MAX], itemPath[PATH_MAX];
+    struct stat directoryStat, itemStat;
+    int failure = 0;
+    if (realpath([[directoryURL path] fileSystemRepresentation], directoryPath) == NULL ||
+        stat(directoryPath, &directoryStat) != 0 ||
+        realpath([[itemURL path] fileSystemRepresentation], itemPath) == NULL ||
+        stat(itemPath, &itemStat) != 0) {
+        failure = errno;
+    } else if (!S_ISDIR(directoryStat.st_mode)) {
+        failure = ENOTDIR;
+    }
+    if (failure != 0) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:failure userInfo:nil];
+        return NO;
+    }
+
+    if (directoryStat.st_dev == itemStat.st_dev && directoryStat.st_ino == itemStat.st_ino) {
+        *relationship = NSURLRelationshipSame;
+    } else {
+        size_t length = strlen(directoryPath);
+        BOOL contains = strncmp(directoryPath, itemPath, length) == 0 &&
+            (directoryPath[length - 1] == '/' || itemPath[length] == '/');
+        *relationship = contains ? NSURLRelationshipContains : NSURLRelationshipOther;
+    }
+    return YES;
+}
+
+- (BOOL)getRelationship:(NSURLRelationship *)relationship ofDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain toItemAtURL:(NSURL *)itemURL error:(NSError **)error
+{
+    if (domain == 0) {
+        switch (directory) {
+            case NSApplicationDirectory:
+            case NSDemoApplicationDirectory:
+            case NSDeveloperApplicationDirectory:
+            case NSAdminApplicationDirectory:
+            case NSDeveloperDirectory:
+            case NSUserDirectory:
+            case NSDocumentationDirectory:
+                domain = NSLocalDomainMask;
+                break;
+            case NSCoreServiceDirectory:
+            case NSPrinterDescriptionDirectory:
+            case NSAllApplicationsDirectory:
+            case NSAllLibrariesDirectory:
+                domain = NSSystemDomainMask;
+                break;
+            default:
+                domain = NSUserDomainMask;
+                break;
+        }
+    }
+    NSURL *directoryURL = [self URLForDirectory:directory inDomain:domain appropriateForURL:itemURL create:NO error:error];
+    if (directoryURL == nil) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:ENOENT userInfo:nil];
+        return NO;
+    }
+    return [self getRelationship:relationship ofDirectoryAtURL:directoryURL toItemAtURL:itemURL error:error];
+}
+
 - (NSURL *)containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier
 {
-    if (groupIdentifier == nil)
+    if ([groupIdentifier length] == 0 || ![[groupIdentifier lastPathComponent] isEqual:groupIdentifier])
     {
         return nil;
     }
-    NSString *path = [[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Group Containers"] stringByAppendingPathComponent:groupIdentifier];
+
+    NSArray *libraries = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES);
+    if ([libraries count] == 0)
+    {
+        return nil;
+    }
+
+    NSString *path = [[[libraries objectAtIndex:0] stringByAppendingPathComponent:@"Group Containers"]
+            stringByAppendingPathComponent:groupIdentifier];
+    if (![self createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:NULL])
+    {
+        return nil;
+    }
+
     return [NSURL fileURLWithPath:path isDirectory:YES];
 }
 

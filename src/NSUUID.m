@@ -185,6 +185,11 @@ static NSString * const NSUUIDBytesKey = @"NS.uuidbytes";
 - (id)initWithUUIDString:(NSString *)string
 {
     _cfUUID = CFUUIDCreateFromString(kCFAllocatorDefault, (CFStringRef)string);
+    if (!_cfUUID)
+    {
+        [self release];
+        return nil;
+    }
     return self;
 }
 
@@ -196,7 +201,8 @@ static NSString * const NSUUIDBytesKey = @"NS.uuidbytes";
 
 - (void)dealloc
 {
-    CFRelease(_cfUUID);
+    if (_cfUUID)
+        CFRelease(_cfUUID);
     [super dealloc];
 }
 

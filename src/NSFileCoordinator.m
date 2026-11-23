@@ -340,7 +340,8 @@ static void handle_xpc_notification(xpc_object_t message) {
 	BOOL blocking = queue == nil;
 	__block NSError* errorPointer = nil;
 	__block xpc_object_t replyObject = NULL;
-	block = [[block copy] autorelease];
+	NSFileAccessIntentBlock synchronousBlock = blocking ? block : nil;
+	block = blocking ? nil : [[block copy] autorelease];
 
 	FCDebug(@"submitting intent for path %@ with options %llu", [intent.URL path], (long long unsigned)intent.options);
 
@@ -413,8 +414,8 @@ static void handle_xpc_notification(xpc_object_t message) {
 	if (blocking) {
 		dispatch_semaphore_wait(waiter, DISPATCH_TIME_FOREVER);
 
-		FCDebug(@"invoking user block %p synchronously with error %p", (void*)block, (void*)errorPointer);
-		block(errorPointer);
+		FCDebug(@"invoking user block %p synchronously with error %p", (void*)synchronousBlock, (void*)errorPointer);
+		synchronousBlock(errorPointer);
 		FCDebug(@"user block complete");
 		if (errorPointer) {
 			[errorPointer release];
@@ -507,7 +508,8 @@ static void handle_xpc_notification(xpc_object_t message) {
 		presentersForPath = filePresentersByPath[filePresenter.presentedItemURL.URLByStandardizingPath.URLByResolvingSymlinksInPath.path];
 		if (presentersForPath == nil) {
 			FCDebug(@"no existing set for path %@; creating...", filePresenter.presentedItemURL.URLByStandardizingPath.URLByResolvingSymlinksInPath.path);
-			filePresentersByPath[filePresenter.presentedItemURL.URLByStandardizingPath.URLByResolvingSymlinksInPath.path] = [NSMutableSet set];
+			presentersForPath = [NSMutableSet set];
+			filePresentersByPath[filePresenter.presentedItemURL.URLByStandardizingPath.URLByResolvingSymlinksInPath.path] = presentersForPath;
 		}
 	}
 	@synchronized(presentersForPath) {
@@ -534,7 +536,7 @@ static void handle_xpc_notification(xpc_object_t message) {
 {
 	NSMutableArray<id<NSFilePresenter>>* presenters = [NSMutableArray array];
 	@synchronized(filePresentersByPath) {
-		for (NSMutableSet<id<NSFilePresenter>>* presentersForPath in filePresentersByPath) {
+		for (NSMutableSet<id<NSFilePresenter>>* presentersForPath in [filePresentersByPath allValues]) {
 			@synchronized(presentersForPath) {
 				[presenters addObjectsFromArray: presentersForPath.allObjects];
 			}

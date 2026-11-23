@@ -12,6 +12,7 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/FoundationErrors.h>
 #import <Foundation/NSError.h>
+#import <Foundation/FoundationErrors.h>
 #import <Foundation/NSNull.h>
 #import <Foundation/NSStream.h>
 #import <Foundation/NSString.h>
@@ -110,32 +111,21 @@
     {
         NSMutableData *data = [[NSMutableData alloc] init];
 
-        while ([stream hasBytesAvailable])
+        uint8_t buffer[4096];
+        NSInteger length;
+        while ((length = [stream read:buffer maxLength:sizeof(buffer)]) > 0)
         {
-            uint8_t *buffer = NULL;
-            NSUInteger len = 0;
-            BOOL needsFree = NO;
-            if (![stream getBuffer:&buffer length:&len])
-            {
-                len = 1024;
-                buffer = malloc(len);
-                needsFree = YES;
-                len = [stream read:buffer maxLength:len];
-            }
-
-            [data appendBytes:buffer length:len];
-
-            if (needsFree)
-            {
-                free(buffer);
-            }
+            [data appendBytes:buffer length:(NSUInteger)length];
         }
-        NSStreamStatus status = [stream streamStatus];
-        if (status == NSStreamStatusError)
+
+        if (length < 0 || [stream streamStatus] == NSStreamStatusError)
         {
             [self setError:[stream streamError]];
         }
-        parsed = [self parseData:data options:opts];
+        else
+        {
+            parsed = [self parseData:data options:opts];
+        }
         [data release];
     }
     return parsed;
@@ -1336,6 +1326,10 @@ static void raiseIfInvalidForWriting(id obj, NSJSONWritingOptions opt)
     id parsed = [reader parseData:data options:opt];
     if (error && parsed == nil) {
         *error = [[[reader error] retain] autorelease];
+        if (*error == nil) {
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                code:NSPropertyListReadCorruptError userInfo:nil];
+        }
     }
     [reader release];
     return parsed;
@@ -1370,9 +1364,14 @@ static void raiseIfInvalidForWriting(id obj, NSJSONWritingOptions opt)
     }
     _NSJSONReader *reader = [[_NSJSONReader alloc] init];
     id parsed = [reader parseStream:stream options:opt];
-    if (error != NULL)
+    if (error != NULL && parsed == nil)
     {
         *error = [[[reader error] retain] autorelease];
+        if (*error == nil)
+        {
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                code:NSPropertyListReadCorruptError userInfo:nil];
+        }
     }
     [reader release];
     return parsed;

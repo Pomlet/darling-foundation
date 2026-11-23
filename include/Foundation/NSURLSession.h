@@ -121,7 +121,17 @@ FOUNDATION_EXPORT const float NSURLSessionTaskPriorityHigh;
 
 @end
 
-@interface NSURLSessionTask : NSObject <NSCopying>
+@interface NSURLSessionTask : NSObject <NSCopying> {
+    NSURLRequest *_originalRequest;
+    void (^_completionHandler)(NSData *, NSURLResponse *, NSError *);
+    NSURLSessionTaskState _state;
+
+    NSUInteger _taskIdentifier;
+    NSURLResponse *_response;
+    NSError *_error;
+    int64_t _countOfBytesReceived;
+    int64_t _countOfBytesExpectedToReceive;
+}
 
 @property (readonly) NSUInteger taskIdentifier;
 @property (nullable, readonly, copy) NSURLRequest *originalRequest;
@@ -183,6 +193,8 @@ typedef NS_ENUM(NSInteger, NSURLSessionMultipathServiceType) {
 @property (nullable, copy) NSDictionary *connectionProxyDictionary;
 @property SSLProtocol TLSMinimumSupportedProtocol;
 @property SSLProtocol TLSMaximumSupportedProtocol;
+@property tls_protocol_version_t TLSMinimumSupportedProtocolVersion;
+@property tls_protocol_version_t TLSMaximumSupportedProtocolVersion;
 @property BOOL HTTPShouldUsePipelining;
 @property BOOL HTTPShouldSetCookies;
 @property NSHTTPCookieAcceptPolicy HTTPCookieAcceptPolicy;
@@ -199,9 +211,6 @@ typedef NS_ENUM(NSInteger, NSURLSessionMultipathServiceType) {
 @property NSURLSessionMultipathServiceType multipathServiceType;
 @property BOOL shouldUseExtendedBackgroundIdleMode;
 @property (copy) NSString *sharedContainerIdentifier;
-/* tls_protocol_version_t values (TLS 1.2 is 0x0303). */
-@property uint16_t TLSMinimumSupportedProtocolVersion;
-@property uint16_t TLSMaximumSupportedProtocolVersion;
 
 @end
 

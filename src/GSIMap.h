@@ -984,8 +984,7 @@ GSIMapCountByEnumeratingWithStateObjectsCount(GSIMapTable map,
                                               id *stackbuf,
                                               NSUInteger len)
 {
-  NSInteger count;
-  NSInteger i;
+  NSUInteger count;
 
   /* We can store a GSIMapEnumerator inside the extra buffer in state on all
    * platforms that don't suck beyond belief (i.e. everything except win64),
@@ -999,7 +998,7 @@ GSIMapCountByEnumeratingWithStateObjectsCount(GSIMapTable map,
     };
   GSIMapEnumerator_t enumerator;
 
-  count = MIN(len, map->nodeCount - state->state);
+  count = 0;
 
   /* Construct the real enumerator */
   if (0 == state->state)
@@ -1012,17 +1011,25 @@ GSIMapCountByEnumeratingWithStateObjectsCount(GSIMapTable map,
       enumerator.node = ((struct GSPartMapEnumerator*)(state->extra))->node; 
       enumerator.bucket = ((struct GSPartMapEnumerator*)(state->extra))->bucket;
     }
-  /* Get the next count objects and put them in the stack buffer. */
-  for (i = 0; i < count; i++)
+  /* Weak entries may disappear while the enumerator removes zeroed nodes.
+   * Count only initialized slots, independently of the shrinking nodeCount.
+   */
+  while (count < len)
     {
       GSIMapNode node = GSIMapEnumeratorNextNode(&enumerator);
-      if (0 != node)
+      if (0 == node)
+        {
+          break;
+        }
+
+      id object = (id)GSI_MAP_READ_KEY(map, &node->key).addr;
+      if (object != nil)
         {
           /* UGLY HACK: Lets this compile with any key type.  Fast enumeration
            * will only work with things that are id-sized, however, so don't
            * try using it with non-object collections.
            */
-          stackbuf[i] = (id)GSI_MAP_READ_KEY(map, &node->key).addr;
+          stackbuf[count++] = object;
         }
     }
   /* Store the important bits of the enumerator in the caller. */

@@ -151,6 +151,11 @@ static inline id newDecodedNumber(NSCoder *coder)
     return YES;
 }
 
+- (int)intValue
+{
+    return (int)[self longLongValue];
+}
+
 - (Class)classForCoder
 {
     return [NSNumber self];

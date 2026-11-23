@@ -81,7 +81,7 @@ CF_PRIVATE
 @interface NSConcreteMutableData : NSMutableData
 {
     unsigned int _reserved:1;
-    unsigned int _bytesNotYetInitialized:1;
+    unsigned int _reserved2:1;
     unsigned int _hasVM:1;
     unsigned int _retainCount:29;
     unsigned int _length;
@@ -1347,6 +1347,35 @@ static uint8_t base64EncodeLookup[65] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklm
 @end
 
 
+// Keep capacity representable by the concrete class's 32-bit fields and within
+// the same allocation limit enforced by its initializers.
+static const NSUInteger NSMutableDataMaximumCapacity = 0x7fffffffU;
+
+static void NSGrowMutableDataBuffer(void **bytes, unsigned int *capacity, NSUInteger required)
+{
+    if (required <= *capacity)
+    {
+        return;
+    }
+
+    NSUInteger newCapacity = MAX((NSUInteger)*capacity, (NSUInteger)64);
+    while (newCapacity < required)
+    {
+        newCapacity = newCapacity > NSMutableDataMaximumCapacity / 2
+                ? NSMutableDataMaximumCapacity : newCapacity * 2;
+    }
+
+    void *newBytes = realloc(*bytes, newCapacity);
+    if (!newBytes)
+    {
+        [NSException raise:NSMallocException format:@"Cannot grow mutable data"];
+        return;
+    }
+
+    *bytes = newBytes;
+    *capacity = newCapacity;
+}
+
 @implementation NSConcreteMutableData
 
 - (id)initWithBytes:(void *)bytes length:(NSUInteger)length copy:(BOOL)shouldCopy deallocator:(NSDataDeallocator)deallocator
@@ -1358,7 +1387,6 @@ static uint8_t base64EncodeLookup[65] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklm
     {
         _length = length;
         memcpy(_bytes, bytes, length);
-        _bytesNotYetInitialized = NO;
 
         if (deallocator != nil)
         {
@@ -1384,7 +1412,6 @@ static uint8_t base64EncodeLookup[65] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklm
             [self release];
             return nil;
         }
-        _bytesNotYetInitialized = YES;
     }
     return self;
 }
@@ -1405,7 +1432,6 @@ static uint8_t base64EncodeLookup[65] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklm
             [self release];
             return nil;
         }
-        _bytesNotYetInitialized = NO;
     }
     return self;
 }
@@ -1478,84 +1504,48 @@ static uint8_t base64EncodeLookup[65] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklm
         return;
     }
 
-    NSUInteger newLength = _length + length;
-    if (newLength < length)
+    if (length > NSMutableDataMaximumCapacity - _length)
     {
-        [NSException raise:NSRangeException format:@"Extending length of data %p by %d overflows", self, length];
+        [NSException raise:NSRangeException format:@"Appending data exceeds supported capacity"];
         return;
     }
 
-    if (_capacity <= newLength)
+    NSUInteger newLength = _length + length;
+    // A self-append or a slice of mutableBytes must survive a relocating realloc.
+    uintptr_t sourceAddress = (uintptr_t)buffer;
+    uintptr_t bytesAddress = (uintptr_t)_bytes;
+    BOOL internalSource = sourceAddress >= bytesAddress && sourceAddress - bytesAddress < _capacity;
+    NSUInteger sourceOffset = internalSource ? sourceAddress - bytesAddress : 0;
+
+    NSGrowMutableDataBuffer(&_bytes, &_capacity, newLength);
+    if (internalSource)
     {
-        _bytesNotYetInitialized = NO;
+        buffer = (char *)_bytes + sourceOffset;
     }
-
-    if (_capacity < newLength)
-    {
-        _capacity = newLength;
-        void *ptr = realloc(_bytes, _capacity);
-        if (!ptr)
-        {
-            [NSException raise:NSMallocException format:@"Cannot appends bytes"];
-            return;
-        }
-        _bytes = ptr;
-    }
-
-    memcpy((char *)_bytes + _length, buffer, length);
-
+    memmove((char *)_bytes + _length, buffer, length);
     _length = newLength;
 }
 
 - (void)setLength:(NSUInteger)length
 {
-    NSUInteger oldLength = _length;
-    NSUInteger oldCapacity = _capacity;
+    if (length > NSMutableDataMaximumCapacity)
+    {
+        [NSException raise:NSRangeException format:@"Mutable data length exceeds supported capacity"];
+        return;
+    }
 
+    NSUInteger oldLength = _length;
     if (oldLength == length)
     {
         return;
     }
 
+    NSGrowMutableDataBuffer(&_bytes, &_capacity, length);
+    if (length > oldLength)
+    {
+        bzero((char *)_bytes + oldLength, length - oldLength);
+    }
     _length = length;
-
-    if (_capacity < length)
-    {
-        _capacity = length;
-        void *ptr = realloc(_bytes, _capacity);
-        if (!ptr)
-        {
-            [NSException raise:NSMallocException format:@"Cannot set length"];
-            return;
-        }
-        _bytes = ptr;
-
-        if (_bytesNotYetInitialized)
-        {
-            bzero((char *)_bytes + oldLength, length - oldLength);
-        }
-        else
-        {
-            bzero((char *)_bytes + oldCapacity, length - oldCapacity);
-        }
-
-        _bytesNotYetInitialized = NO;
-
-        return;
-    }
-    else if (_capacity == length)
-    {
-        if (_bytesNotYetInitialized)
-        {
-            bzero((char *)_bytes + oldLength, length - oldLength);
-        }
-        _bytesNotYetInitialized = NO;
-    }
-
-    if (length < oldLength)
-    {
-        _bytesNotYetInitialized = YES;
-    }
 }
 
 - (void)_freeBytes

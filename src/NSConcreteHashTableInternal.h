@@ -121,7 +121,9 @@ static inline void pointerFunctionsAssign(PFInfo *PF, void **addr, void *value)
     }
 }
 
-/* Acquire the pointer value to store for the specified item.
+/* Acquire and install a pointer in a new or relinquished slot.
+ * The caller's initial raw write has not acquired ownership or registered a
+ * weak reference yet.
  */
 static inline void *
 pointerFunctionsAcquire(PFInfo *PF, void **dst, void *src)
@@ -129,12 +131,18 @@ pointerFunctionsAcquire(PFInfo *PF, void **dst, void *src)
   if (PF->acquireFunction != 0)
     src = (*PF->acquireFunction)(src, PF->sizeFunction,
     PF->options & NSPointerFunctionsCopyIn ? YES : NO);
-  // FIXME: This shouldn't be here.  Acquire and assign are separate
-  // operations.  Acquire is for copy-in operations (i.e. retain / copy),
-  // assign is for move operations of already-owned pointers.  Combining them
-  // like this is Just Plain Wrong™
-  *dst = NULL; // prevent weak writes from thinking there's an old value there.
-  pointerFunctionsAssign(PF, dst, src);
+
+  if (memoryType(PF->options, NSPointerFunctionsWeakMemory))
+    {
+      *dst = NULL;
+      ARC_WEAK_WRITE(dst, src);
+    }
+  else
+    {
+      // The acquisition callback already retained or copied strong values.
+      *dst = src;
+    }
+
   return src;
 }
 

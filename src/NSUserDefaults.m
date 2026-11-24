@@ -206,6 +206,17 @@ static void initQueues() {
     [self setObject:nil forKey:key];
 }
 
+// Forced values are the ones a configuration profile manages; CFPreferences decides.
+- (BOOL)objectIsForcedForKey:(NSString *)key
+{
+    return CFPreferencesAppValueIsForced((CFStringRef)key, APP_NAME);
+}
+
+- (BOOL)objectIsForcedForKey:(NSString *)key inDomain:(NSString *)domain
+{
+    return CFPreferencesAppValueIsForced((CFStringRef)key, (CFStringRef)domain);
+}
+
 - (NSString *)stringForKey:(NSString *)key
 {
     id value = [self objectForKey:key];

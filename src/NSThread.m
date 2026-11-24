@@ -430,7 +430,8 @@ static void __NSThreadInfoPerformer(void *info)
         NSThread *t = [NSThread currentThread];
         CFRunLoopSourceRef source = performInfo->source;
         performInfo->source = NULL;
-        // A nested run loop must not deliver this request in another mode.
+        // Invalidating removes the one source from every mode it was added to, before the selector
+        // runs, so a nested run loop cannot deliver this request again in another mode.
         CFRunLoopSourceInvalidate(source);
         CFRelease(source);
 
@@ -442,13 +443,6 @@ static void __NSThreadInfoPerformer(void *info)
             [performInfo->waiter signal];
             [performInfo->waiter unlock];
         }
-        // One source serves all the modes: it is removed from each of them once it has fired
-        for (NSString *mode in performInfo->modes)
-        {
-            CFRunLoopRemoveSource(CFRunLoopGetCurrent(), performInfo->source, (CFStringRef)mode);
-        }
-        CFRelease(performInfo->source);
-        performInfo->source = NULL;
         @synchronized(t) {
             [t->_performers removeObject:performInfo];
         }

@@ -121,17 +121,7 @@ FOUNDATION_EXPORT const float NSURLSessionTaskPriorityHigh;
 
 @end
 
-@interface NSURLSessionTask : NSObject <NSCopying> {
-    NSURLRequest *_originalRequest;
-    void (^_completionHandler)(NSData *, NSURLResponse *, NSError *);
-    NSURLSessionTaskState _state;
-
-    NSUInteger _taskIdentifier;
-    NSURLResponse *_response;
-    NSError *_error;
-    int64_t _countOfBytesReceived;
-    int64_t _countOfBytesExpectedToReceive;
-}
+@interface NSURLSessionTask : NSObject <NSCopying>
 
 @property (readonly) NSUInteger taskIdentifier;
 @property (nullable, readonly, copy) NSURLRequest *originalRequest;

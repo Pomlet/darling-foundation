@@ -277,7 +277,6 @@ typedef NS_ENUM(NSUInteger, OrielNotificationObserverStorage) {
 {
     NSString *name = [notification name];
     id object = [notification object];
-    BOOL debugLaunch = [name isEqualToString:@"NSApplicationDidFinishLaunchingNotification"];
     
     NSArray *observers = [self orielCopyObserverEntries];
     NSMutableArray *deadEntries = [[NSMutableArray alloc] init];
@@ -285,11 +284,6 @@ typedef NS_ENUM(NSUInteger, OrielNotificationObserverStorage) {
     {
         for (_NSNotificationObserver *observer in observers)
         {
-            if (debugLaunch)
-                fprintf(stderr, "NS launch observer name=%s object=%p selector=%s block=%p queue=%p\n",
-                        [observer.name UTF8String], observer.object,
-                        observer.selector ? sel_getName(observer.selector) : "none",
-                        observer.block, observer.queue);
             if (name == nil || observer.name == nil || [observer.name isEqualToString:name])
             {
                 id obj = observer.object;
@@ -357,8 +351,6 @@ typedef NS_ENUM(NSUInteger, OrielNotificationObserverStorage) {
 
 - (id)addObserverForName:(NSString *)name object:(id)obj queue:(NSOperationQueue *)queue usingBlock:(void (^)(NSNotification *note))block
 {
-    if ([name isEqualToString:@"NSApplicationDidFinishLaunchingNotification"])
-        fprintf(stderr, "NS launch block registration object=%p queue=%p block=%p\n", obj, queue, block);
     _NSNotificationObserver *notifObserver = [[_NSNotificationObserver alloc] initWithObserver:nil selector:NULL name:name object:obj queue:queue block:block];
     pthread_mutex_lock(&_observersLock);
     [_observers addObject:notifObserver];

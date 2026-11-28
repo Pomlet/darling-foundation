@@ -46,10 +46,6 @@ CF_PRIVATE
     return [self objectForKey: NSLocaleLanguageCode];
 }
 
-- (NSString *)regionCode {
-    return [self objectForKey: NSLocaleCountryCode];
-}
-
 - (NSString *)countryCode {
     return [self objectForKey: NSLocaleCountryCode];
 }

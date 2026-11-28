@@ -3,7 +3,7 @@
 #import <Foundation/NSDate.h>
 #import <CoreFoundation/CFCalendar.h>
 
-@class NSArray, NSDateComponents, NSLocale, NSTimeZone, NSString;
+@class NSArray<ObjectType>, NSDateComponents, NSLocale, NSTimeZone, NSString;
 
 typedef NS_OPTIONS(NSUInteger, NSCalendarUnit) {
     NSCalendarUnitEra               = kCFCalendarUnitEra,

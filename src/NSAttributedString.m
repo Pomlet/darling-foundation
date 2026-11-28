@@ -27,8 +27,6 @@
 NSAttributedStringKey const NSInlinePresentationIntentAttributeName = @"NSInlinePresentationIntent";
 NSAttributedStringKey const NSLanguageIdentifierAttributeName = @"NSLanguage";
 
-NSString * const NSPresentationIntentAttributeName = @"NSPresentationIntent";
-
 @implementation NSAttributedString
 
 @end

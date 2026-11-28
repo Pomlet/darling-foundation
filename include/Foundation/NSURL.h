@@ -150,6 +150,14 @@ FOUNDATION_EXPORT NSURLUbiquitousItemDownloadingStatus const NSURLUbiquitousItem
 FOUNDATION_EXPORT NSURLUbiquitousItemDownloadingStatus const NSURLUbiquitousItemDownloadingStatusDownloaded;
 FOUNDATION_EXPORT NSURLUbiquitousItemDownloadingStatus const NSURLUbiquitousItemDownloadingStatusCurrent;
 
+// The values of the NSURLFileProtectionKey resource value.
+typedef NSString * NSURLFileProtectionType;
+
+FOUNDATION_EXPORT NSURLFileProtectionType const NSURLFileProtectionNone;
+FOUNDATION_EXPORT NSURLFileProtectionType const NSURLFileProtectionComplete;
+FOUNDATION_EXPORT NSURLFileProtectionType const NSURLFileProtectionCompleteUnlessOpen;
+FOUNDATION_EXPORT NSURLFileProtectionType const NSURLFileProtectionCompleteUntilFirstUserAuthentication;
+
 // The keys of the NSURLThumbnailDictionaryKey resource value, a dictionary of thumbnail images.
 typedef NSString * NSURLThumbnailDictionaryItem;
 

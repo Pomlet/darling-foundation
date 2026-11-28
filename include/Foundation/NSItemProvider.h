@@ -7,6 +7,33 @@ NS_ASSUME_NONNULL_BEGIN
 typedef void (^NSItemProviderCompletionHandler)(__nullable id <NSSecureCoding> item, NSError * __null_unspecified error);
 typedef void (^NSItemProviderLoadHandler)(__null_unspecified NSItemProviderCompletionHandler completionHandler, __null_unspecified Class expectedValueClass, NSDictionary * __null_unspecified options);
 
+typedef NS_ENUM(NSInteger, NSItemProviderRepresentationVisibility) {
+    NSItemProviderRepresentationVisibilityAll = 0,
+    NSItemProviderRepresentationVisibilityTeam = 1,
+    NSItemProviderRepresentationVisibilityGroup = 2,
+    NSItemProviderRepresentationVisibilityOwnProcess = 3,
+} API_AVAILABLE(macos(10.13), ios(11.0));
+
+API_AVAILABLE(macos(10.13), ios(11.0))
+@protocol NSItemProviderWriting <NSObject>
+@property (class, NS_NONATOMIC_IOSONLY, readonly, copy) NSArray<NSString *> *writableTypeIdentifiersForItemProvider;
+@optional
+@property (NS_NONATOMIC_IOSONLY, readonly, copy) NSArray<NSString *> *writableTypeIdentifiersForItemProvider;
++ (NSItemProviderRepresentationVisibility)itemProviderVisibilityForRepresentationWithTypeIdentifier:(NSString *)typeIdentifier;
+- (NSItemProviderRepresentationVisibility)itemProviderVisibilityForRepresentationWithTypeIdentifier:(NSString *)typeIdentifier;
+@required
+- (nullable NSProgress *)loadDataWithTypeIdentifier:(NSString *)typeIdentifier
+                   forItemProviderCompletionHandler:(void (^)(NSData * _Nullable data, NSError * _Nullable error))completionHandler;
+@end
+
+API_AVAILABLE(macos(10.13), ios(11.0))
+@protocol NSItemProviderReading <NSObject>
+@property (class, NS_NONATOMIC_IOSONLY, readonly, copy) NSArray<NSString *> *readableTypeIdentifiersForItemProvider;
++ (nullable instancetype)objectWithItemProviderData:(NSData *)data
+                                     typeIdentifier:(NSString *)typeIdentifier
+                                              error:(NSError **)outError;
+@end
+
 NS_CLASS_AVAILABLE(10_10, 8_0)
 @interface NSItemProvider : NSObject <NSCopying>
 
@@ -21,6 +48,9 @@ NS_CLASS_AVAILABLE(10_10, 8_0)
 - (BOOL)hasItemConformingToTypeIdentifier:(NSString *)typeIdentifier;
 
 - (void)loadItemForTypeIdentifier:(NSString *)typeIdentifier options:(nullable NSDictionary *)options completionHandler:(nullable NSItemProviderCompletionHandler)completionHandler;
+- (BOOL)canLoadObjectOfClass:(Class<NSItemProviderReading>)aClass API_AVAILABLE(macos(10.13), ios(11.0));
+- (NSProgress *)loadObjectOfClass:(Class<NSItemProviderReading>)aClass
+                completionHandler:(void (^)(__kindof id<NSItemProviderReading> _Nullable object, NSError * _Nullable error))completionHandler API_AVAILABLE(macos(10.13), ios(11.0));
 
 @end
 

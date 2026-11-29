@@ -8,6 +8,7 @@
 #import "NSCalendarInternal.h"
 #import "NSObjectInternal.h"
 #import <Foundation/NSNotification.h>
+#include <math.h>
 
 @implementation NSCalendar (NSCalendar)
 
@@ -101,6 +102,178 @@ OBJC_PROTOCOL_IMPL_PUSH
     NSDate *date = [self dateFromComponents:components];
     [components release];
     return date;
+}
+OBJC_PROTOCOL_IMPL_POP
+
+// the day comparisons of macOS 10.9 (developer.apple.com/documentation/foundation/nscalendar,
+// "Comparing Dates"). The documentation describes the results but not the algorithm; this follows the open-source
+// reference implementation (the swift-foundation sources vendored in the darling superproject, path
+// src/external/swift-foundation there; Calendar.swift, compare(_:to:toGranularity:) and the methods built on it).
+// The guard silences the diagnostic that comes from these methods being declared in the primary class's interface.
+OBJC_PROTOCOL_IMPL_PUSH
+- (NSDate *)startOfDayForDate:(NSDate *)date
+{
+    NSDate *start = nil;
+    if (![self rangeOfUnit:NSCalendarUnitDay startDate:&start interval:NULL forDate:date])
+    {
+        // As the reference does, so that a caller that loops on the result moves on.
+        return [date dateByAddingTimeInterval:-1];
+    }
+    return start;
+}
+
+static NSComparisonResult compareIntervals(NSTimeInterval a, NSTimeInterval b)
+{
+    return a == b ? NSOrderedSame : (a > b ? NSOrderedDescending : NSOrderedAscending);
+}
+
+- (NSComparisonResult)compareDate:(NSDate *)date1 toDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit
+{
+    NSTimeInterval t1 = [date1 timeIntervalSinceReferenceDate];
+    NSTimeInterval t2 = [date2 timeIntervalSinceReferenceDate];
+    NSComparisonResult fallback = compareIntervals(t1, t2);
+
+    switch (unit)
+    {
+        case NSCalendarUnitCalendar:
+        case NSCalendarUnitTimeZone:
+            return NSOrderedSame;
+
+        case NSCalendarUnitDay:
+        case NSCalendarUnitHour:
+        {
+            // By the interval, so a day that a time zone change repeats compares as one day.
+            NSDate *start = nil;
+            NSTimeInterval length = 0;
+            if (![self rangeOfUnit:unit startDate:&start interval:&length forDate:date1])
+            {
+                return fallback;
+            }
+            NSTimeInterval begin = [start timeIntervalSinceReferenceDate];
+            if (t2 >= begin && t2 < begin + length)
+            {
+                return NSOrderedSame;
+            }
+            return t2 < begin ? NSOrderedDescending : NSOrderedAscending;
+        }
+
+        case NSCalendarUnitMinute:
+            return compareIntervals(floor(floor(t1) / 60.0), floor(floor(t2) / 60.0));
+
+        case NSCalendarUnitSecond:
+            return compareIntervals(floor(t1), floor(t2));
+
+        case NSCalendarUnitNanosecond:
+        {
+            double seconds1 = trunc(t1), seconds2 = trunc(t2);
+            if (seconds1 != seconds2)
+            {
+                return compareIntervals(seconds1, seconds2);
+            }
+            return compareIntervals(trunc(1e9 * (t1 - seconds1)), trunc(1e9 * (t2 - seconds2)));
+        }
+
+        default:
+            break;
+    }
+
+    // Largest unit first. Weekday values cannot be compared across weeks, because the first weekday varies.
+    static const NSCalendarUnit weeks[] = {NSCalendarUnitEra, NSCalendarUnitYearForWeekOfYear, NSCalendarUnitWeekOfYear, NSCalendarUnitWeekday};
+    static const NSCalendarUnit ordinals[] = {NSCalendarUnitEra, NSCalendarUnitYear, NSCalendarUnitMonth, NSCalendarUnitWeekdayOrdinal, NSCalendarUnitDay};
+    static const NSCalendarUnit weekdays[] = {NSCalendarUnitEra, NSCalendarUnitYear, NSCalendarUnitMonth, NSCalendarUnitWeekOfMonth, NSCalendarUnitWeekday};
+    static const NSCalendarUnit days[] = {NSCalendarUnitEra, NSCalendarUnitYear, NSCalendarUnitMonth, NSCalendarUnitDay};
+    const NSCalendarUnit *units = days;
+    size_t count = 4;
+    if (unit == NSCalendarUnitYearForWeekOfYear || unit == NSCalendarUnitWeekOfYear)
+    {
+        units = weeks;
+    }
+    else if (unit == NSCalendarUnitWeekdayOrdinal)
+    {
+        units = ordinals;
+        count = 5;
+    }
+    else if (unit == NSCalendarUnitWeekday || unit == NSCalendarUnitWeekOfMonth)
+    {
+        units = weekdays;
+        count = 5;
+    }
+
+    NSCalendarUnit flags = 0;
+    for (size_t i = 0; i < count; i++)
+    {
+        flags |= units[i];
+    }
+    // The calendars whose month numbers repeat for a leap month, as in the reference. Its lunisolar calendars that also
+    // repeat a day number have no repeated-day component here, so their repeated days compare as the same day.
+    static NSString *const leapMonthCalendars[] = {@"chinese", @"dangi", @"gujarati", @"kannada", @"marathi", @"telugu", @"vietnamese", @"vikram"};
+    BOOL leapMonths = NO;
+    for (size_t i = 0; i < sizeof(leapMonthCalendars) / sizeof(*leapMonthCalendars); i++)
+    {
+        leapMonths |= [[self calendarIdentifier] isEqualToString:leapMonthCalendars[i]];
+    }
+    NSDateComponents *components1 = [self components:flags fromDate:date1];
+    NSDateComponents *components2 = [self components:flags fromDate:date2];
+
+    for (size_t i = 0; i < count; i++)
+    {
+        NSInteger value1 = [components1 valueForComponent:units[i]];
+        NSInteger value2 = [components2 valueForComponent:units[i]];
+        if (value1 == NSDateComponentUndefined || value2 == NSDateComponentUndefined)
+        {
+            return fallback;
+        }
+        if (value1 != value2)
+        {
+            return value1 > value2 ? NSOrderedDescending : NSOrderedAscending;
+        }
+        if (units[i] == NSCalendarUnitMonth && leapMonths && [components1 isLeapMonth] != [components2 isLeapMonth])
+        {
+            return [components1 isLeapMonth] ? NSOrderedDescending : NSOrderedAscending;
+        }
+        if (units[i] == unit)
+        {
+            return NSOrderedSame;
+        }
+    }
+    return NSOrderedSame;
+}
+
+- (BOOL)isDate:(NSDate *)date1 equalToDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit
+{
+    return [self compareDate:date1 toDate:date2 toUnitGranularity:unit] == NSOrderedSame;
+}
+
+- (BOOL)isDate:(NSDate *)date1 inSameDayAsDate:(NSDate *)date2
+{
+    return [self isDate:date1 equalToDate:date2 toUnitGranularity:NSCalendarUnitDay];
+}
+
+- (BOOL)isDateInToday:(NSDate *)date
+{
+    return [self isDate:date inSameDayAsDate:[NSDate date]];
+}
+
+// A minute outside today's interval is in the neighbouring day even when a time zone change shortens or lengthens it.
+- (BOOL)isDateInYesterday:(NSDate *)date
+{
+    NSDate *start = nil;
+    if (![self rangeOfUnit:NSCalendarUnitDay startDate:&start interval:NULL forDate:[NSDate date]])
+    {
+        return NO;
+    }
+    return [self isDate:date inSameDayAsDate:[start dateByAddingTimeInterval:-60]];
+}
+
+- (BOOL)isDateInTomorrow:(NSDate *)date
+{
+    NSDate *start = nil;
+    NSTimeInterval length = 0;
+    if (![self rangeOfUnit:NSCalendarUnitDay startDate:&start interval:&length forDate:[NSDate date]])
+    {
+        return NO;
+    }
+    return [self isDate:date inSameDayAsDate:[start dateByAddingTimeInterval:length + 60]];
 }
 OBJC_PROTOCOL_IMPL_POP
 

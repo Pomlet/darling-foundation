@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// Oriel guest test: NSNumber has no instance variables, as on macOS, so a subclass's
+// Pomlet guest test: NSNumber has no instance variables, as on macOS, so a subclass's
 // storage starts right after isa. NSDecimalNumber relies on that; when NSNumber's value accessors
 // were synthesized as properties, every decimal number read as 0, and with it -[NSScanner scanDouble:]
 // and NSRectFromString, which nib windows use for their frames.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Oriel. Guest test: a dispatch_data_t can be used as an NSData, as Apple documents and as Microsoft
+// Pomlet. Guest test: a dispatch_data_t can be used as an NSData, as Apple documents and as Microsoft
 // Word's WebSocket code does by copying one. No ARC.
 #import <Foundation/Foundation.h>
 #include <stdio.h>

@@ -1,6 +1,6 @@
 # NSCalendar day comparisons
 
-Oriel. Build nscalendar-day-comparisons.m against Foundation and run it under Darling (no window
+Pomlet. Build nscalendar-day-comparisons.m against Foundation and run it under Darling (no window
 server). It checks the macOS 10.9 comparisons by calendar unit (`startOfDayForDate:`,
 `compareDate:toDate:toUnitGranularity:`, `isDate:equalToDate:toUnitGranularity:`, `isDate:inSameDayAsDate:`,
 `isDateInToday:`, `isDateInYesterday:`, `isDateInTomorrow:`) against the documentation and the reference

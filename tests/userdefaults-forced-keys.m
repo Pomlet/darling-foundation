@@ -20,14 +20,14 @@ int main(void)
                 failures++;
                 continue;
             }
-            [all[i] setObject:@"value" forKey:@"OrielForcedKey"];
-            if ([all[i] objectIsForcedForKey:@"OrielForcedKey"] ||
-                [all[i] objectIsForcedForKey:@"OrielForcedKey" inDomain:@"com.example.forced"])
+            [all[i] setObject:@"value" forKey:@"PomletForcedKey"];
+            if ([all[i] objectIsForcedForKey:@"PomletForcedKey"] ||
+                [all[i] objectIsForcedForKey:@"PomletForcedKey" inDomain:@"com.example.forced"])
             {
                 printf("FAIL: defaults %d reports a forced value\n", i);
                 failures++;
             }
-            [all[i] removeObjectForKey:@"OrielForcedKey"];
+            [all[i] removeObjectForKey:@"PomletForcedKey"];
         }
         if (failures == 0)
             printf("PASS\n");

@@ -24,10 +24,10 @@ extern id objc_loadWeakRetained(id *location) NS_RETURNS_RETAINED;
 extern void objc_destroyWeak(id *location);
 extern bool _objc_rootIsDeallocating(id obj);
 
-typedef NS_ENUM(NSUInteger, OrielNotificationObserverStorage) {
-    OrielNotificationObserverBlock,
-    OrielNotificationObserverWeak,
-    OrielNotificationObserverLegacyRaw,
+typedef NS_ENUM(NSUInteger, PomletNotificationObserverStorage) {
+    PomletNotificationObserverBlock,
+    PomletNotificationObserverWeak,
+    PomletNotificationObserverLegacyRaw,
 };
 
 @class _NSNotificationObserver;
@@ -35,26 +35,26 @@ typedef NS_ENUM(NSUInteger, OrielNotificationObserverStorage) {
 // A registration is linked into three lists in registration order: all of them, those for its
 // name (or for any name) and those for its observer, so that a post visits only the registrations for its name
 // and removing an observer only that observer's.
-typedef struct OrielObserverLinks {
+typedef struct PomletObserverLinks {
     _NSNotificationObserver *previous, *next;
-} OrielObserverLinks;
+} PomletObserverLinks;
 
-typedef struct OrielObserverList {
+typedef struct PomletObserverList {
     _NSNotificationObserver *first, *last;
-} OrielObserverList;
+} PomletObserverList;
 
-enum { OrielObserverAll, OrielObserverName, OrielObserverOwner, OrielObserverListKinds };
+enum { PomletObserverAll, PomletObserverName, PomletObserverOwner, PomletObserverListKinds };
 
-typedef struct OrielObserverRegistry {
-    OrielObserverList all, anyName;
-    CFMutableDictionaryRef byName, byOwner; // name or observer identity -> OrielObserverList *
+typedef struct PomletObserverRegistry {
+    PomletObserverList all, anyName;
+    CFMutableDictionaryRef byName, byOwner; // name or observer identity -> PomletObserverList *
     unsigned long long nextSequence;
-} OrielObserverRegistry;
+} PomletObserverRegistry;
 
 @interface _NSNotificationObserver : NSObject
 {
 @public
-    OrielObserverLinks _links[OrielObserverListKinds];
+    PomletObserverLinks _links[PomletObserverListKinds];
     unsigned long long _sequence;
     BOOL _registered;
 	id _observer;
@@ -64,7 +64,7 @@ typedef struct OrielObserverRegistry {
 	NSOperationQueue* _queue;
 	void (^_block)(NSNotification *note);
 
-    OrielNotificationObserverStorage _storage;
+    PomletNotificationObserverStorage _storage;
     const void *_observerIdentity;
 }
 
@@ -95,11 +95,11 @@ typedef struct OrielObserverRegistry {
     {
         if (block != NULL)
         {
-            _storage = OrielNotificationObserverBlock;
+            _storage = PomletNotificationObserverBlock;
         }
         else if (objc_initWeakOrNil(&_observer, observer) != nil || observer == nil)
         {
-            _storage = OrielNotificationObserverWeak;
+            _storage = PomletNotificationObserverWeak;
         }
         else if (_objc_rootIsDeallocating(observer))
         {
@@ -111,7 +111,7 @@ typedef struct OrielObserverRegistry {
         {
             // A live object may reject weak storage. Preserve its existing raw
             // behavior; this branch cannot make callbacks after deallocation safe.
-            _storage = OrielNotificationObserverLegacyRaw;
+            _storage = PomletNotificationObserverLegacyRaw;
             _observer = observer;
         }
 
@@ -128,7 +128,7 @@ typedef struct OrielObserverRegistry {
 
 - (void)dealloc
 {
-    if (_storage == OrielNotificationObserverWeak)
+    if (_storage == PomletNotificationObserverWeak)
     {
         objc_destroyWeak(&_observer);
     }
@@ -141,7 +141,7 @@ typedef struct OrielObserverRegistry {
 
 - (id)observer
 {
-    if (_storage == OrielNotificationObserverWeak)
+    if (_storage == PomletNotificationObserverWeak)
     {
         return [objc_loadWeakRetained(&_observer) autorelease];
     }
@@ -154,7 +154,7 @@ typedef struct OrielObserverRegistry {
     {
         return YES;
     }
-    if (_storage == OrielNotificationObserverWeak)
+    if (_storage == PomletNotificationObserverWeak)
     {
         if (observer != nil)
         {
@@ -167,7 +167,7 @@ typedef struct OrielObserverRegistry {
         [registered release];
         return matches;
     }
-    return _storage == OrielNotificationObserverLegacyRaw && _observer == observer;
+    return _storage == PomletNotificationObserverLegacyRaw && _observer == observer;
 }
 
 - (BOOL)postNotification:(NSNotification *)notif
@@ -186,7 +186,7 @@ typedef struct OrielObserverRegistry {
     {
         _block(notif);
     }
-    else if (_storage == OrielNotificationObserverWeak)
+    else if (_storage == PomletNotificationObserverWeak)
     {
         id observer = objc_loadWeakRetained(&_observer);
         if (observer == nil)
@@ -215,7 +215,7 @@ typedef struct OrielObserverRegistry {
 
 @end
 
-static void listAppend(OrielObserverList *list, _NSNotificationObserver *entry, int kind)
+static void listAppend(PomletObserverList *list, _NSNotificationObserver *entry, int kind)
 {
     entry->_links[kind].previous = list->last;
     entry->_links[kind].next = nil;
@@ -226,9 +226,9 @@ static void listAppend(OrielObserverList *list, _NSNotificationObserver *entry, 
     list->last = entry;
 }
 
-static void listRemove(OrielObserverList *list, _NSNotificationObserver *entry, int kind)
+static void listRemove(PomletObserverList *list, _NSNotificationObserver *entry, int kind)
 {
-    OrielObserverLinks *links = &entry->_links[kind];
+    PomletObserverLinks *links = &entry->_links[kind];
     if (links->previous != nil)
         links->previous->_links[kind].next = links->next;
     else
@@ -241,9 +241,9 @@ static void listRemove(OrielObserverList *list, _NSNotificationObserver *entry, 
 }
 
 // The list in table under key; created when create is set, NULL otherwise.
-static OrielObserverList *tableList(CFMutableDictionaryRef table, const void *key, BOOL create)
+static PomletObserverList *tableList(CFMutableDictionaryRef table, const void *key, BOOL create)
 {
-    OrielObserverList *list = (OrielObserverList *)CFDictionaryGetValue(table, key);
+    PomletObserverList *list = (PomletObserverList *)CFDictionaryGetValue(table, key);
     if (list == NULL && create)
     {
         list = calloc(1, sizeof *list);
@@ -254,7 +254,7 @@ static OrielObserverList *tableList(CFMutableDictionaryRef table, const void *ke
 
 static void tableRemove(CFMutableDictionaryRef table, const void *key, _NSNotificationObserver *entry, int kind)
 {
-    OrielObserverList *list = (OrielObserverList *)CFDictionaryGetValue(table, key);
+    PomletObserverList *list = (PomletObserverList *)CFDictionaryGetValue(table, key);
     listRemove(list, entry, kind);
     if (list->first == nil)
     {
@@ -269,39 +269,39 @@ static const void *ownerKey(_NSNotificationObserver *entry)
     return entry->_observerIdentity != NULL ? entry->_observerIdentity : (const void *)entry;
 }
 
-static void registryAdd(OrielObserverRegistry *registry, _NSNotificationObserver *entry)
+static void registryAdd(PomletObserverRegistry *registry, _NSNotificationObserver *entry)
 {
     entry->_sequence = registry->nextSequence++;
     entry->_registered = YES;
     [entry retain];
-    listAppend(&registry->all, entry, OrielObserverAll);
+    listAppend(&registry->all, entry, PomletObserverAll);
     listAppend(entry->_name != nil ? tableList(registry->byName, entry->_name, YES) : &registry->anyName, entry,
-               OrielObserverName);
-    listAppend(tableList(registry->byOwner, ownerKey(entry), YES), entry, OrielObserverOwner);
+               PomletObserverName);
+    listAppend(tableList(registry->byOwner, ownerKey(entry), YES), entry, PomletObserverOwner);
 }
 
-static void registryRemove(OrielObserverRegistry *registry, _NSNotificationObserver *entry)
+static void registryRemove(PomletObserverRegistry *registry, _NSNotificationObserver *entry)
 {
     if (!entry->_registered)
         return;
     entry->_registered = NO;
-    listRemove(&registry->all, entry, OrielObserverAll);
+    listRemove(&registry->all, entry, PomletObserverAll);
     if (entry->_name != nil)
-        tableRemove(registry->byName, entry->_name, entry, OrielObserverName);
+        tableRemove(registry->byName, entry->_name, entry, PomletObserverName);
     else
-        listRemove(&registry->anyName, entry, OrielObserverName);
-    tableRemove(registry->byOwner, ownerKey(entry), entry, OrielObserverOwner);
+        listRemove(&registry->anyName, entry, PomletObserverName);
+    tableRemove(registry->byOwner, ownerKey(entry), entry, PomletObserverOwner);
     [entry release];
 }
 
 // Collects matching registrations into a growing, retained snapshot.
-typedef struct OrielObserverSnapshot {
+typedef struct PomletObserverSnapshot {
     _NSNotificationObserver **entries;
     NSUInteger count, capacity;
     _NSNotificationObserver *inline_[16];
-} OrielObserverSnapshot;
+} PomletObserverSnapshot;
 
-static void snapshotAdd(OrielObserverSnapshot *snapshot, _NSNotificationObserver *entry)
+static void snapshotAdd(PomletObserverSnapshot *snapshot, _NSNotificationObserver *entry)
 {
     if (snapshot->count == snapshot->capacity)
     {
@@ -316,7 +316,7 @@ static void snapshotAdd(OrielObserverSnapshot *snapshot, _NSNotificationObserver
     snapshot->entries[snapshot->count++] = [entry retain];
 }
 
-static void snapshotFree(OrielObserverSnapshot *snapshot)
+static void snapshotFree(PomletObserverSnapshot *snapshot)
 {
     for (NSUInteger i = 0; i < snapshot->count; i++)
         [snapshot->entries[i] release];
@@ -328,7 +328,7 @@ static void snapshotFree(OrielObserverSnapshot *snapshot)
 @implementation NSNotificationCenter
 {
 @public
-    OrielObserverRegistry *_registry;
+    PomletObserverRegistry *_registry;
 }
 
 + (NSNotificationCenter *)defaultCenter
@@ -352,7 +352,7 @@ static void snapshotFree(OrielObserverSnapshot *snapshot)
         pthread_mutex_init(&_observersLock, &attrs);
         pthread_mutexattr_destroy(&attrs);
 
-        OrielObserverRegistry *registry = calloc(1, sizeof *registry);
+        PomletObserverRegistry *registry = calloc(1, sizeof *registry);
         registry->byName = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, NULL);
         registry->byOwner = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
         _registry = registry;
@@ -362,7 +362,7 @@ static void snapshotFree(OrielObserverSnapshot *snapshot)
 
 - (void)dealloc
 {
-    OrielObserverRegistry *registry = _registry;
+    PomletObserverRegistry *registry = _registry;
     while (registry->all.first != nil)
         registryRemove(registry, registry->all.first);
     CFRelease(registry->byName);
@@ -372,7 +372,7 @@ static void snapshotFree(OrielObserverSnapshot *snapshot)
     [super dealloc];
 }
 
-- (void)orielRegister:(_NSNotificationObserver *)entry
+- (void)pomletRegister:(_NSNotificationObserver *)entry
 {
     pthread_mutex_lock(&_observersLock);
     registryAdd(_registry, entry);
@@ -384,7 +384,7 @@ static void snapshotFree(OrielObserverSnapshot *snapshot)
     _NSNotificationObserver *notifObserver = [[_NSNotificationObserver alloc] initWithObserver:observer selector:aSelector name:aName object:anObject queue:nil block:NULL];
     if (notifObserver == nil)
         return;
-    [self orielRegister:notifObserver];
+    [self pomletRegister:notifObserver];
     [notifObserver release];
 }
 
@@ -395,27 +395,27 @@ static void snapshotFree(OrielObserverSnapshot *snapshot)
 
     // The registrations for the name and those for any name, merged in registration order; all of them for a
     // notification without a name.
-    OrielObserverSnapshot snapshot = { .capacity = 16 };
+    PomletObserverSnapshot snapshot = { .capacity = 16 };
     snapshot.entries = snapshot.inline_;
     pthread_mutex_lock(&_observersLock);
-    OrielObserverRegistry *registry = _registry;
+    PomletObserverRegistry *registry = _registry;
     if (name == nil)
     {
-        for (_NSNotificationObserver *entry = registry->all.first; entry != nil; entry = entry->_links[OrielObserverAll].next)
+        for (_NSNotificationObserver *entry = registry->all.first; entry != nil; entry = entry->_links[PomletObserverAll].next)
             if (entry->_object == nil || entry->_object == object)
                 snapshotAdd(&snapshot, entry);
     }
     else
     {
-        OrielObserverList *named = tableList(registry->byName, name, NO);
+        PomletObserverList *named = tableList(registry->byName, name, NO);
         _NSNotificationObserver *a = named != NULL ? named->first : nil, *b = registry->anyName.first;
         while (a != nil || b != nil)
         {
             _NSNotificationObserver *entry;
             if (b == nil || (a != nil && a->_sequence < b->_sequence))
-                entry = a, a = a->_links[OrielObserverName].next;
+                entry = a, a = a->_links[PomletObserverName].next;
             else
-                entry = b, b = b->_links[OrielObserverName].next;
+                entry = b, b = b->_links[PomletObserverName].next;
             if (entry->_object == nil || entry->_object == object)
                 snapshotAdd(&snapshot, entry);
         }
@@ -464,10 +464,10 @@ static void snapshotFree(OrielObserverSnapshot *snapshot)
 - (void)removeObserver:(id)observer name:(NSString *)aName object:(id)anObject
 {
     pthread_mutex_lock(&_observersLock);
-    OrielObserverRegistry *registry = _registry;
+    PomletObserverRegistry *registry = _registry;
     // Removing nil removes registrations whose observer went away, which are no longer keyed by it.
-    int kind = observer != nil ? OrielObserverOwner : OrielObserverAll;
-    OrielObserverList *list = observer != nil ? tableList(registry->byOwner, observer, NO) : &registry->all;
+    int kind = observer != nil ? PomletObserverOwner : PomletObserverAll;
+    PomletObserverList *list = observer != nil ? tableList(registry->byOwner, observer, NO) : &registry->all;
     _NSNotificationObserver *entry = list != NULL ? list->first : nil;
     while (entry != nil)
     {
@@ -484,7 +484,7 @@ static void snapshotFree(OrielObserverSnapshot *snapshot)
 - (id)addObserverForName:(NSString *)name object:(id)obj queue:(NSOperationQueue *)queue usingBlock:(void (^)(NSNotification *note))block
 {
     _NSNotificationObserver *notifObserver = [[_NSNotificationObserver alloc] initWithObserver:nil selector:NULL name:name object:obj queue:queue block:block];
-    [self orielRegister:notifObserver];
+    [self pomletRegister:notifObserver];
     [notifObserver release];
     return notifObserver;
 }

@@ -242,7 +242,7 @@ static unsigned long registrations(NSNotificationCenter *center)
 {
     unsigned long count = 0;
     for (_NSNotificationObserver *e = center->_registry->all.first; e != nil;
-         e = e->_links[OrielObserverAll].next)
+         e = e->_links[PomletObserverAll].next)
         count++;
     return count;
 }

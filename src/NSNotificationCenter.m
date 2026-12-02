@@ -32,7 +32,7 @@ typedef NS_ENUM(NSUInteger, OrielNotificationObserverStorage) {
 
 @class _NSNotificationObserver;
 
-// a registration is linked into three lists in registration order: all of them, those for its
+// A registration is linked into three lists in registration order: all of them, those for its
 // name (or for any name) and those for its observer, so that a post visits only the registrations for its name
 // and removing an observer only that observer's.
 typedef struct OrielObserverLinks {

@@ -151,7 +151,7 @@ static void initQueues() {
     return [res autorelease];
 }
 
-// one value of a volatile domain, without copying the domain as
+// One value of a volatile domain, without copying the domain as
 // -volatileDomainForName: does; AppKit reads defaults on every display pass.
 - (id) _volatileObjectForKey: (NSString *) key inDomain: (NSString *) domainName {
     id value;

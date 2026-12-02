@@ -105,7 +105,7 @@ OBJC_PROTOCOL_IMPL_PUSH
 }
 OBJC_PROTOCOL_IMPL_POP
 
-// the day comparisons of macOS 10.9 (developer.apple.com/documentation/foundation/nscalendar,
+// The day comparisons of macOS 10.9 (developer.apple.com/documentation/foundation/nscalendar,
 // "Comparing Dates"). The documentation describes the results but not the algorithm; this follows the open-source
 // reference implementation (the swift-foundation sources vendored in the darling superproject, path
 // src/external/swift-foundation there; Calendar.swift, compare(_:to:toGranularity:) and the methods built on it).

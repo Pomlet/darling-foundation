@@ -997,13 +997,17 @@ static char NSOperationNameKey;
     }
     //just incase some takes an operation out of being finished after we queue up doing this.
 
+    // The operation may deallocate here, and its -dealloc removes KVO observers under the KVO registration lock,
+    // which must not be taken inside _queuelock.
+    NSOperation *operation = [opi->_operation retain];
     pthread_mutex_lock(&_queuelock);
     [self willChangeValueForKey:@"operationCount"];
     [self willChangeValueForKey:@"operations"];
-    [_operations removeObjectIdenticalTo:opi->_operation];
+    [_operations removeObjectIdenticalTo:operation];
     [self didChangeValueForKey:@"operations"];
     [self didChangeValueForKey:@"operationCount"];
     pthread_mutex_unlock(&_queuelock);
+    [operation release];
     [self _queueSchedulerRun];
 }
 

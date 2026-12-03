@@ -33,6 +33,7 @@ set(foundation_sources
 	src/SwiftCompatibility.c
 	src/_DebugUtils.m
 	src/NSAppleScript.m
+	src/NSAppleEventDescriptorValues.m
 	src/NSAddressCheckingResult.m
 	src/NSAffineTransform.m
 	src/NSAggregateExpression.m

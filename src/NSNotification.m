@@ -136,20 +136,23 @@ static NSMutableSet *notificationPool = nil;
     dispatch_once(&once, ^{
         notificationPool = [[NSMutableSet alloc] init];
     });
+    // Nothing that can run other code (copying, retaining, deallocating) happens under the pool lock: it may post
+    // a notification, which would wait for the lock on this same thread forever.
     OSSpinLockLock(&notificationPoolLock);
     NSConcreteNotification *notif = [[notificationPool anyObject] retain];
-    if (notif == nil) 
-    {
-        notif = [[NSConcreteNotification alloc] initWithName:name object:anObject userInfo:aUserInfo];
-    }
-    else
+    if (notif != nil)
     {
         [notificationPool removeObject:notif];
-        notif->name = [name copy];
-        notif->object = [anObject retain];
-        notif->userInfo = [aUserInfo retain];
     }
     OSSpinLockUnlock(&notificationPoolLock);
+
+    if (notif == nil)
+    {
+        return [[NSConcreteNotification alloc] initWithName:name object:anObject userInfo:aUserInfo];
+    }
+    notif->name = [name copy];
+    notif->object = [anObject retain];
+    notif->userInfo = [aUserInfo retain];
     return notif;
 }
 
@@ -202,16 +205,24 @@ static NSMutableSet *notificationPool = nil;
         [self release];
         return;
     }
+
+    // Releasing these may deallocate the object, whose -dealloc may post a notification, so they are released
+    // after the pool lock is given up (test: tests/notification-object-dealloc-posts.m).
+    NSString *oldName = name;
+    id oldObject = object;
+    NSDictionary *oldUserInfo = userInfo;
+    name = nil;
+    object = nil;
+    userInfo = nil;
+
     OSSpinLockLock(&notificationPoolLock);
     [notificationPool addObject:self];
-    [name release];
-    name = nil;
-    [object release];
-    object = nil;
-    [userInfo release];
-    userInfo = nil;
-    [self release];
     OSSpinLockUnlock(&notificationPoolLock);
+    [self release];
+
+    [oldName release];
+    [oldObject release];
+    [oldUserInfo release];
 }
 
 - (NSString*)description

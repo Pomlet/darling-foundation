@@ -40,8 +40,12 @@ int main(void)
 
         // No inert storage behind the properties that have no implementation yet.
         expect(class_getInstanceVariable([NSNumberFormatter class], "_minimum") == NULL, @"no synthesized _minimum");
-        expect(class_getInstanceVariable([NSNumberFormatter class], "_partialStringValidationEnabled") == NULL,
-               @"no synthesized _partialStringValidationEnabled");
+
+        expect(!formatter.partialStringValidationEnabled, @"partial string validation is off by default");
+        formatter.partialStringValidationEnabled = YES;
+        expect(formatter.isPartialStringValidationEnabled, @"partialStringValidationEnabled is kept");
+        NSNumberFormatter *copy = [[formatter copy] autorelease];
+        expect(copy.partialStringValidationEnabled, @"a copy keeps partialStringValidationEnabled");
 
         NSBundle *bundle = [NSBundle bundleForClass:[NSNumberFormatter class]];
         NSDictionary<NSString *, id> *info = bundle.infoDictionary;

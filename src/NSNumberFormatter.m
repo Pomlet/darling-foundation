@@ -84,9 +84,6 @@ static NSError *limitError(NSNumber *number, BOOL tooSmall)
 
 @implementation NSNumberFormatter
 
-// Declared by the header but not implemented yet; @dynamic keeps Clang from synthesizing inert storage.
-@dynamic partialStringValidationEnabled;
-
 + (NSString *)localizedStringFromNumber:(NSNumber *)num numberStyle:(NSNumberFormatterStyle)nstyle
 {
     NSNumberFormatter *formatter = [[NSNumberFormatter alloc] init];
@@ -1025,6 +1022,18 @@ if (_formatter != NULL) { \
 - (void)setLenient:(BOOL)b
 {
     SET_BOOL(kCFNumberFormatterIsLenient, b);
+}
+
+// Only recorded: partial strings are not checked yet, enabled or not, so editing accepts what it
+// accepts with the default of NO.
+- (BOOL)isPartialStringValidationEnabled
+{
+    return [_attributes[@"partialStringValidationEnabled"] boolValue];
+}
+
+- (void)setPartialStringValidationEnabled:(BOOL)enabled
+{
+    _attributes[@"partialStringValidationEnabled"] = @(enabled);
 }
 
 - (BOOL)usesSignificantDigits

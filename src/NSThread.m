@@ -51,6 +51,17 @@ CF_PRIVATE
     NSMutableArray *modes;
     NSCondition *waiter;
     BOOL *signalled;
+    id queue; // _NSThreadPerformQueue
+}
+@end
+
+// The run loop source of a thread's requests that name the same modes; it lives as long as one of
+// them is queued.
+@interface _NSThreadPerformQueue : NSObject
+{
+@package
+    NSThread *thread; // not retained: the thread outlives its queued requests
+    NSArray *modes;
     CFRunLoopSourceRef source;
 }
 @end
@@ -67,12 +78,23 @@ CF_PRIVATE
     modes = nil;
     [waiter release];
     waiter = nil;
+    [queue release];
+    queue = nil;
+    [super dealloc];
+}
+
+@end
+
+@implementation _NSThreadPerformQueue
+
+- (void)dealloc
+{
     if (source != NULL)
     {
         CFRunLoopSourceInvalidate(source);
         CFRelease(source);
-        source = NULL;
     }
+    [modes release];
     [super dealloc];
 }
 
@@ -250,6 +272,7 @@ static void NSThreadEnd(void *context)
     [_argument release];
     [_threadDictionary release];
     [_name release];
+    [_performers release];
     pthread_attr_destroy(&_attr);
 #ifdef DARLING
    id oldSharedObjects=_sharedObjects;
@@ -423,19 +446,42 @@ static void *__NSThread__main__(void *context)
     }
 }
 
+// A thread's requests wait in one list (_performers), oldest first, and are performed in that
+// order (see performSelectorOnMainThread:withObject:waitUntilDone: in the NSObject reference),
+// whichever source fires: each performs those queued when it fired whose sources the run loop's
+// mode contains. A selector that runs the run loop again performs the next ones from there.
 static void __NSThreadInfoPerformer(void *info)
 {
-    _NSThreadPerformInfo *performInfo = (_NSThreadPerformInfo *)info;
-    @autoreleasepool {
-        NSThread *t = [NSThread currentThread];
-        CFRunLoopSourceRef source = performInfo->source;
-        performInfo->source = NULL;
-        // Invalidating removes the one source from every mode it was added to, before the selector
-        // runs, so a nested run loop cannot deliver this request again in another mode.
-        CFRunLoopSourceInvalidate(source);
-        CFRelease(source);
-
-        [performInfo->target performSelector:performInfo->selector withObject:performInfo->argument];
+    _NSThreadPerformQueue *fired = [(_NSThreadPerformQueue *)info retain];
+    NSThread *t = fired->thread;
+    CFRunLoopRef rl = CFRunLoopGetCurrent();
+    CFStringRef mode = CFRunLoopCopyCurrentMode(rl);
+    NSUInteger count;
+    @synchronized(t) {
+        count = [t->_performers count];
+    }
+    while (count-- > 0)
+    {
+        _NSThreadPerformInfo *performInfo = nil;
+        @synchronized(t) {
+            for (_NSThreadPerformInfo *candidate in t->_performers)
+            {
+                _NSThreadPerformQueue *queue = candidate->queue;
+                if (mode != NULL && CFRunLoopContainsSource(rl, queue->source, mode))
+                {
+                    performInfo = [candidate retain];
+                    [t->_performers removeObjectIdenticalTo:candidate];
+                    break;
+                }
+            }
+        }
+        if (performInfo == nil)
+        {
+            break;
+        }
+        @autoreleasepool {
+            [performInfo->target performSelector:performInfo->selector withObject:performInfo->argument];
+        }
         if (performInfo->waiter) // this check is to ensure that the signaled variable will not be stale (without interfering with a potentially dead object for the waiter)
         {
             [performInfo->waiter lock];
@@ -443,31 +489,55 @@ static void __NSThreadInfoPerformer(void *info)
             [performInfo->waiter signal];
             [performInfo->waiter unlock];
         }
-        @synchronized(t) {
-            [t->_performers removeObject:performInfo];
+        [performInfo release];
+    }
+    // Those queued meanwhile, and those for other modes, wait for their sources' next turn.
+    @synchronized(t) {
+        for (_NSThreadPerformInfo *pending in t->_performers)
+        {
+            CFRunLoopSourceSignal(((_NSThreadPerformQueue *)pending->queue)->source);
         }
     }
+    if (mode != NULL)
+    {
+        CFRelease(mode);
+    }
+    [fired release];
 }
 
 - (void)_nq:(_NSThreadPerformInfo *)info
 {
-    @synchronized(self) {
-        [_performers addObject:info];
-    }
     CFRunLoopRef rl = _CFRunLoopGet0(_thread);
-    CFRunLoopSourceContext ctx = {
-        .version = 0,
-        .info = info,
-        .perform = &__NSThreadInfoPerformer,
-    };
-    // A single source, added to every mode: the selector is performed once, and the source the
-    // performer removes is the one that was added
-    info->source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ctx);
-    for (NSString *mode in info->modes)
-    {
-        CFRunLoopAddSource(rl, info->source, (CFStringRef)mode);
+    @synchronized(self) {
+        for (_NSThreadPerformInfo *pending in _performers)
+        {
+            _NSThreadPerformQueue *queue = pending->queue;
+            if ([queue->modes isEqualToArray:info->modes])
+            {
+                info->queue = [queue retain];
+                break;
+            }
+        }
+        if (info->queue == nil)
+        {
+            _NSThreadPerformQueue *queue = [[_NSThreadPerformQueue alloc] init];
+            queue->thread = self;
+            queue->modes = [info->modes copy];
+            CFRunLoopSourceContext ctx = {
+                .version = 0,
+                .info = queue,
+                .perform = &__NSThreadInfoPerformer,
+            };
+            queue->source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ctx);
+            for (NSString *mode in queue->modes)
+            {
+                CFRunLoopAddSource(rl, queue->source, (CFStringRef)mode);
+            }
+            info->queue = queue;
+        }
+        [_performers addObject:info];
+        CFRunLoopSourceSignal(((_NSThreadPerformQueue *)info->queue)->source);
     }
-    CFRunLoopSourceSignal(info->source);
     CFRunLoopWakeUp(rl);
 }
 
@@ -500,6 +570,10 @@ static void NSThreadPerform(id self, SEL aSelector, NSThread *thr, id arg, BOOL 
     if ([NSThread currentThread] == thr && waitUntilDone)
     {
         ((void (*)(id, SEL, id))objc_msgSend)(self, aSelector, arg);
+        return;
+    }
+    if ([modes count] == 0)
+    {
         return;
     }
     BOOL signalled = NO;

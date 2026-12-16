@@ -94,7 +94,15 @@ enum {
 // Test: tests/filemanager-unicode-normalization.m
 static int _NSFileManagerStat(NSString *path, struct stat *s, BOOL followLinks)
 {
-    const char *representation = [path fileSystemRepresentation];
+    // An empty path names no file, and one longer than the buffer none that stat accepts; asking
+    // about either is not an error of the caller.
+    char representation[BUG_COMPLIANT_PATH_MAX];
+    if (![path getFileSystemRepresentation:representation maxLength:sizeof(representation)])
+    {
+        errno = [path length] == 0 ? ENOENT : ENAMETOOLONG;
+        return -1;
+    }
+
     int err = followLinks ? stat(representation, s) : lstat(representation, s);
 
     if (err == -1 && errno == ENOENT)

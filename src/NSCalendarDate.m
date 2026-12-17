@@ -200,6 +200,12 @@ static NSString *PaddedNumber(NSInteger value, NSInteger defaultWidth, NSString 
     return self;
 }
 
+// NSDate's -init is a designated initializer of its own, so the current date has to be made here.
+- (id)init
+{
+    return [self initWithTimeIntervalSinceReferenceDate:[NSDate timeIntervalSinceReferenceDate]];
+}
+
 // A nil time zone is the default time zone; units out of range carry into the next larger one (observed on macOS).
 - (id)initWithYear:(NSInteger)year month:(NSUInteger)month day:(NSUInteger)day hour:(NSUInteger)hour minute:(NSUInteger)minute second:(NSUInteger)second timeZone:(NSTimeZone *)aTimeZone
 {

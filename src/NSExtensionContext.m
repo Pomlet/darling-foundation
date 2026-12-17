@@ -20,6 +20,7 @@
 #import <Foundation/NSExtensionContext.h>
 #import <Foundation/NSMethodSignature.h>
 #import <Foundation/NSInvocation.h>
+#import <dispatch/dispatch.h>
 
 NSString * const NSExtensionItemsAndErrorsKey = @"NSExtensionItemsAndErrorsKey";
 
@@ -54,3 +55,12 @@ NSString * const NSExtensionPointName = @"NSExtensionPointName";
 }
 
 @end
+
+// The entry point app extensions link as their main. An extension serves its host over XPC on dispatch queues;
+// Darling runs no extension hosts, so the extension waits for a connection that does not arrive.
+FOUNDATION_EXPORT int NSExtensionMain(int argc, char *argv[]);
+
+int NSExtensionMain(int argc, char *argv[])
+{
+	dispatch_main();
+}

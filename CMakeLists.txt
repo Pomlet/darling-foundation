@@ -260,6 +260,7 @@ set(foundation_sources
 	src/NSAppleEventManagerHandlers.m
 	src/NSDateComponentsFormatter.m
 	src/NSMeasurementFormatter.m
+	src/NSListFormatter.m
 	src/NSAppleScript.m
 	src/NSMetadata.m
 	src/NSExtensionContext.m

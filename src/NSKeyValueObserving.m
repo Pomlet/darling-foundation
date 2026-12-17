@@ -48,6 +48,7 @@ static OSSpinLock _NSKeyValueObservationInfoSpinLock = OS_SPINLOCK_INIT;
 static OSSpinLock _NSKeyValueObservationInfoCreationSpinLock = OS_SPINLOCK_INIT;
 static NSRecursiveLock *__NSKeyValueObserverRegisterationLock = nil;
 static dispatch_once_t __NSKeyValueObserverRegistrationLockCreationToken;
+static CFMutableDictionaryRef _NSKeyValueGlobalObservationInfo = NULL;
 
 static const char *kOriginalImplementationMethodNamePrefix = "_original_";
 
@@ -780,23 +781,34 @@ __NSSetAndNotify(UnsignedLong, unsigned long)
 __NSSetAndNotify(UnsignedShort, unsigned short)
 
 
-static void NSKVODeallocateBreak(id self, const char *name)
-{
-    NSLog(@"An instance %p of class %s was deallocated while key value observers were still registered with it. Observation Info was leaked and may even become mistakenly attached to some other object.\nSet a breakpoint on NSKVODeallocateBreak to stop here in the debugger.", self, name);
-}
-
+// Since macOS 10.13 an object that notifies automatically may be deallocated with observers still
+// registered: they are dropped with it. Its observation info must not outlive it, or the next object
+// allocated at the same address would inherit the observances.
 static void NSKVODeallocate(id self, SEL _cmd)
 {
-    NSKeyValueObservationInfo *observationInfo = [self observationInfo];
-    NSArray *observances = [[observationInfo observances] retain];
+    BOOL storesItself = _NSKeyValueClassStoresObservationInfoItself(object_getClass(self));
+    NSKeyValueObservationInfo *observationInfo = [[self observationInfo] retain];
     struct objc_super super = {self, class_getSuperclass(object_getClass(self))};
-    const char *name = object_getClassName(self);
     ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, _cmd);
-    if (observances.count > 0)
+
+    if (observationInfo != nil)
     {
-        NSKVODeallocateBreak(self, name);
+        if (storesItself)
+        {
+            // The class kept only the pointer; the reference taken on its behalf is released here.
+            [observationInfo release];
+        }
+        else if (_NSKeyValueGlobalObservationInfo != NULL)
+        {
+            [__NSKeyValueObserverRegisterationLock lock];
+            if (CFDictionaryGetValue(_NSKeyValueGlobalObservationInfo, self) == observationInfo)
+            {
+                CFDictionaryRemoveValue(_NSKeyValueGlobalObservationInfo, self);
+            }
+            [__NSKeyValueObserverRegisterationLock unlock];
+        }
     }
-    [observances release];
+    [observationInfo release];
 }
 
 @end
@@ -1015,8 +1027,6 @@ static os_unfair_lock kvoLegacyDependentKeysLock = OS_UNFAIR_LOCK_INIT;
 
     os_unfair_lock_unlock(&kvoLegacyDependentKeysLock);
 }
-
-static CFMutableDictionaryRef _NSKeyValueGlobalObservationInfo = NULL;
 
 - (void *)observationInfo NS_RETURNS_INNER_POINTER
 {

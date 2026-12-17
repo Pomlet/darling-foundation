@@ -2305,14 +2305,53 @@ static NSComparisonPredicateOptions parseComparisonOptions(NSString *optionStrin
     return options;
 }
 
+typedef enum {
+    PredicateFormatInvalid,
+    PredicateFormatInt,
+    PredicateFormatUnsignedInt,
+    PredicateFormatLong,
+    PredicateFormatUnsignedLong,
+    PredicateFormatDouble,
+} PredicateFormatKind;
+
+// Numeric specifiers follow printf: an optional length modifier, then one conversion character.
+static PredicateFormatKind numericFormatKind(NSString *formatType)
+{
+    const char *type = [formatType UTF8String];
+    BOOL wide = NO;
+    for (const char *modifier = type; *modifier && modifier[1]; modifier++)
+    {
+        if (strchr("lqztj", *modifier))
+        {
+            wide = YES;
+        }
+        else if (*modifier != 'h')
+        {
+            return PredicateFormatInvalid;
+        }
+    }
+
+    char conversion = type[0] ? type[strlen(type) - 1] : 0;
+    if (conversion && strchr("di", conversion))
+    {
+        return wide ? PredicateFormatLong : PredicateFormatInt;
+    }
+    if (conversion && strchr("ouxX", conversion))
+    {
+        return wide ? PredicateFormatUnsignedLong : PredicateFormatUnsignedInt;
+    }
+    if (conversion && strchr("feEgGaAF", conversion) && strlen(type) <= 2)
+    {
+        return PredicateFormatDouble;
+    }
+    return PredicateFormatInvalid;
+}
+
 static NSExpression *coerceObjectToExpression(argBlock args, NSString *formatType)
 {
     id object = args(formatType);
 
-    if ([formatType isEqualToString:@"@"] ||
-        [formatType isEqualToString:@"d"] ||
-        [formatType isEqualToString:@"f"] ||
-        [formatType isEqualToString:@"lu"])
+    if ([formatType isEqualToString:@"@"] || numericFormatKind(formatType) != PredicateFormatInvalid)
     {
         return [[[NSConstantValueExpression alloc] initWithObject:object] autorelease];
     }
@@ -2356,17 +2395,25 @@ NSPredicate *_parsePredicateVarArgs(NSString *format, va_list originalArgs)
         {
             object = va_arg(args.va_list, id);
         }
-        else if ([formatType isEqualToString:@"d"])
+        else switch (numericFormatKind(formatType))
         {
-            object = [NSNumber numberWithInt:va_arg(args.va_list, int)];
-        }
-        else if ([formatType isEqualToString:@"f"])
-        {
-            object = [NSNumber numberWithDouble:va_arg(args.va_list, double)];
-        }
-        else if ([formatType isEqualToString:@"lu"])
-        {
-            object = [NSNumber numberWithUnsignedLong:va_arg(args.va_list, unsigned long)];
+            case PredicateFormatInt:
+                object = [NSNumber numberWithInt:va_arg(args.va_list, int)];
+                break;
+            case PredicateFormatUnsignedInt:
+                object = [NSNumber numberWithUnsignedInt:va_arg(args.va_list, unsigned int)];
+                break;
+            case PredicateFormatLong:
+                object = [NSNumber numberWithLongLong:va_arg(args.va_list, long long)];
+                break;
+            case PredicateFormatUnsignedLong:
+                object = [NSNumber numberWithUnsignedLongLong:va_arg(args.va_list, unsigned long long)];
+                break;
+            case PredicateFormatDouble:
+                object = [NSNumber numberWithDouble:va_arg(args.va_list, double)];
+                break;
+            case PredicateFormatInvalid:
+                break;
         }
         if (object == nil)
         {

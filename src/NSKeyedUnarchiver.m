@@ -602,6 +602,42 @@ static id _strictScalarAllowed(NSKeyedUnarchiver *unarchiver, id value, NSString
     return nil;
 }
 
+static Class _classNamed(NSKeyedUnarchiver *unarchiver, NSString *name)
+{
+    Class class = [unarchiver classForClassName:name];
+    if (class == nil)
+    {
+        class = [[unarchiver class] classForClassName:name];
+    }
+    if (class == nil)
+    {
+        class = NSClassFromString(name);
+    }
+    return class;
+}
+
+// The class to decode an object with when the archived class is missing: the
+// first available class the archive names in $classhints (written from
+// +classFallbacksForKeyedArchiver), else the class the delegate supplies from
+// the archived class hierarchy ($classes).
+static Class _substituteClass(NSKeyedUnarchiver *unarchiver, NSString *name, NSArray *hints, NSArray *classes)
+{
+    for (id hint in hints)
+    {
+        Class class = [hint isKindOfClass:[NSString class]] ? _classNamed(unarchiver, hint) : nil;
+        if (class != nil)
+        {
+            return class;
+        }
+    }
+    id delegate = unarchiver->_delegate;
+    if ([delegate respondsToSelector:@selector(unarchiver:cannotDecodeObjectOfClassName:originalClasses:)])
+    {
+        return [delegate unarchiver:unarchiver cannotDecodeObjectOfClassName:name originalClasses:classes ?: @[]];
+    }
+    return nil;
+}
+
 static id _decodeObjectBinary(NSKeyedUnarchiver *unarchiver, NSUInteger uid1, NSString *key) NS_RETURNS_RETAINED
 {
     uint64_t voffset = unarchiver->_offsetData->valueOffset;
@@ -698,23 +734,33 @@ static id _decodeObjectBinary(NSKeyedUnarchiver *unarchiver, NSUInteger uid1, NS
         {
             return nil;
         }
-        uint64_t unused;
-        if (_getOffsetForNestedValueWrap(unarchiver, @"$classhints", classOffset, &unused))
-        {
-            #warning TODO Unimplemented $classhints https://code.google.com/p/apportable/issues/detail?id=153
-        }
-        if (!_getOffsetForNestedValueWrap(unarchiver, @"$classes", classOffset, &unused))
+        uint64_t classesOffset;
+        if (!_getOffsetForNestedValueWrap(unarchiver, @"$classes", classOffset, &classesOffset))
         {
             return nil;
         }
-        Class class = [unarchiver classForClassName:className];
+        Class class = _classNamed(unarchiver, className);
         if (class == nil)
         {
-            class = [[unarchiver class] classForClassName:className];
-        }
-        if (class == nil)
-        {
-            class = NSClassFromString(className);
+            CFPropertyListRef hints = NULL;
+            CFPropertyListRef classes = NULL;
+            uint64_t hintsOffset;
+            if (_getOffsetForNestedValueWrap(unarchiver, @"$classhints", classOffset, &hintsOffset))
+            {
+                __CFBinaryPlistCreateObject(unarchiver->_bytes, unarchiver->_len, hintsOffset, &unarchiver->_offsetData->trailer, NULL, 0, unarchiver->_reservedDictionary, &hints);
+            }
+            __CFBinaryPlistCreateObject(unarchiver->_bytes, unarchiver->_len, classesOffset, &unarchiver->_offsetData->trailer, NULL, 0, unarchiver->_reservedDictionary, &classes);
+            class = _substituteClass(unarchiver, className,
+                                     hints != NULL && CFGetTypeID(hints) == CFArrayGetTypeID() ? (NSArray *)hints : nil,
+                                     classes != NULL && CFGetTypeID(classes) == CFArrayGetTypeID() ? (NSArray *)classes : nil);
+            if (hints != NULL)
+            {
+                CFRelease(hints);
+            }
+            if (classes != NULL)
+            {
+                CFRelease(classes);
+            }
         }
         if (class == nil)
         {
@@ -767,7 +813,11 @@ static id _decodeObjectBinary(NSKeyedUnarchiver *unarchiver, NSUInteger uid1, NS
 
             NSCAssert(instance != nil, @"object was replaced as nil from awakeAfterUsingCoder:");
 
-            id delegateRes = [unarchiver->_delegate unarchiver: unarchiver didDecodeObject: instance];
+            id delegateRes = nil;
+            if ([unarchiver->_delegate respondsToSelector:@selector(unarchiver:didDecodeObject:)])
+            {
+                delegateRes = [unarchiver->_delegate unarchiver: unarchiver didDecodeObject: instance];
+            }
             if (delegateRes != nil)
             {
                 instance = delegateRes;
@@ -852,26 +902,14 @@ static id _decodeObjectXML(NSKeyedUnarchiver *unarchiver, NSString *key)
         @throw [NSException exceptionWithName:NSInvalidUnarchiveOperationException reason:[NSString stringWithFormat:@"Failed to find $classname"] userInfo:nil];
         return nil;
     }
-    CFStringRef classHints = CFDictionaryGetValue(dict, @"$classhints");
-    if (classHints != NULL)
+    Class class = _classNamed(unarchiver, className);
+    if (class == nil)
     {
-#warning TODO implement $classhints https://code.google.com/p/apportable/issues/detail?id=153
-        RELEASE_LOG("Unimplemented classhints");
-    }
-
-    Class class = nil;
-    if ((class = [unarchiver classForClassName:className]))
-    {
-#warning TODO implement classForClassNames https://code.google.com/p/apportable/issues/detail?id=153
-        // TODO
-    } 
-    else if ((class = [[unarchiver class] classForClassName:className]))
-    {
-        // TODO
-    }
-    else
-    {
-        class = NSClassFromString(className);
+        id hints = (id)CFDictionaryGetValue(dict, @"$classhints");
+        id classes = (id)CFDictionaryGetValue(dict, @"$classes");
+        class = _substituteClass(unarchiver, className,
+                                 [hints isKindOfClass:[NSArray class]] ? hints : nil,
+                                 [classes isKindOfClass:[NSArray class]] ? classes : nil);
     }
     if (class == nil)
     {
@@ -936,7 +974,11 @@ static id _decodeObjectXML(NSKeyedUnarchiver *unarchiver, NSString *key)
         //     }
         // }
 
-        id delegateRes = [unarchiver->_delegate unarchiver: unarchiver didDecodeObject: instance];
+        id delegateRes = nil;
+        if ([unarchiver->_delegate respondsToSelector:@selector(unarchiver:didDecodeObject:)])
+        {
+            delegateRes = [unarchiver->_delegate unarchiver: unarchiver didDecodeObject: instance];
+        }
         if (delegateRes != nil)
         {
             instance = delegateRes;
@@ -2157,7 +2199,10 @@ static CFDictionaryValueCallBacks sNSCFDictionaryValueCallBacks = {
 
 - (void)replaceObject:(id)obj withObject:(id)replacement
 {
-    [_delegate unarchiver: self willReplaceObject: obj withObject: replacement];
+    if ([_delegate respondsToSelector:@selector(unarchiver:willReplaceObject:withObject:)])
+    {
+        [_delegate unarchiver: self willReplaceObject: obj withObject: replacement];
+    }
     if (obj != replacement)
     {
         void *uid = CFDictionaryGetValue(_objRefMap, obj);

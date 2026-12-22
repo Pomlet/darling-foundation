@@ -352,6 +352,12 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
 
                 encodeFinalValue(archiver, codedClassName(archiver, class), @"$classname");
 
+                NSArray *fallbacks = [class classFallbacksForKeyedArchiver];
+                if ([fallbacks count] != 0)
+                {
+                    encodeFinalValue(archiver, fallbacks, @"$classhints");
+                }
+
                 NSMutableArray *classes = [NSMutableArray new];
                 do
                 {
@@ -362,10 +368,6 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
 
                 encodeFinalValue(archiver, classes, @"$classes");
                 [classes release];
-            }
-            if ([NSObject classFallbacksForKeyedArchiver])
-            {
-                // TODO
             }
             int index = CFArrayGetCount((CFArrayRef)archiver->_containers);
             int objectsIndex = CFArrayGetCount((CFArrayRef)archiver->_objects) - 1;

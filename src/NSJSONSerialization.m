@@ -18,6 +18,10 @@
 #import <Foundation/NSString.h>
 #import "NSObjectInternal.h"
 #import "NSBOMEncoding.h"
+#import <CoreFoundation/CFCharacterSet.h>
+#import <limits.h>
+#import <math.h>
+#import <xlocale.h>
 
 @interface _NSJSONReader : NSObject
 {
@@ -175,33 +179,7 @@ static inline unichar incrementBuffer(unichar **buffer) {
 }
 
 static inline BOOL is_utf8_whitespace(unichar *buffer) {
-    if (isspace(*buffer)) {
-        return YES;
-    }
-    // TODO: does JSON support other whitespace characters other than 0x20, 0x09, 0x0a, 0x0b, 0x0c, and 0x0d?
-    /*
-     U+0020  SPACE
-     U+00A0  NO-BREAK SPACE
-     U+1680  OGHAM SPACE MARK
-     U+180E  MONGOLIAN VOWEL SEPARATOR
-     U+2000  EN QUAD
-     U+2001  EM QUAD
-     U+2002  EN SPACE
-     U+2003  EM SPACE
-     U+2004  THREE-PER-EM SPACE
-     U+2005  FOUR-PER-EM SPACE
-     U+2006  SIX-PER-EM SPACE
-     U+2007  FIGURE SPACE
-     U+2008  PUNCTUATION SPACE
-     U+2009  THIN SPACE
-     U+200A  HAIR SPACE
-     U+200B  ZERO WIDTH SPACE
-     U+202F  NARROW NO-BREAK SPACE
-     U+205F  MEDIUM MATHEMATICAL SPACE
-     U+3000  IDEOGRAPHIC SPACE
-     U+FEFF  ZERO WIDTH NO-BREAK SPACE
-     */
-    return NO;
+    return *buffer < 0x80 && isspace(*buffer);
 }
 
 static inline BOOL is_surrogate_lead(unichar c)
@@ -214,27 +192,110 @@ static inline BOOL is_surrogate_trail(unichar c)
     return 0xDC00 <= c && c <= 0xDFFF;
 }
 
-static inline BOOL skipWhitespace(_NSJSONReader *reader, unichar **buffer) {
-    unichar *data = *buffer;
-    BOOL success = YES;
+static inline BOOL allowsJSON5(NSJSONReadingOptions opts) {
+    return (opts & NSJSONReadingJSON5Allowed) != 0;
+}
 
-    while (is_utf8_whitespace(data)) {
-        if (!incrementBuffer(&data)) {
-            success = NO;
-            [reader setError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListReadCorruptError userInfo:@{
-                NSLocalizedDescriptionKey: @"unexpected end of document"
-            }]];
+static void setReadError(_NSJSONReader *reader, NSString *description) {
+    [reader setError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListReadCorruptError userInfo:@{
+        NSLocalizedDescriptionKey: description
+    }]];
+}
+
+static inline BOOL isDigit(unichar c) {
+    return '0' <= c && c <= '9';
+}
+
+static inline int hexDigitValue(unichar c) {
+    if (isDigit(c)) {
+        return c - '0';
+    }
+    if ('a' <= c && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if ('A' <= c && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+// Matches an exact, case-sensitive ASCII literal without reading past the terminating NUL.
+static BOOL matchLiteral(const unichar *data, const char *literal) {
+    for (; *literal != '\0'; literal++, data++) {
+        if (*data != (unsigned char)*literal) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+static inline BOOL isLineTerminator(unichar c) {
+    return c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029;
+}
+
+// JSON5 white space adds vertical tab, form feed, the line and paragraph separators, the byte order mark
+// and the other space separators to JSON's (https://spec.json5.org/#white-space).
+static BOOL isJSON5Whitespace(unichar c) {
+    if (c < 0x80) {
+        return c == ' ' || ('\t' <= c && c <= '\r');
+    }
+    if (c == 0x2028 || c == 0x2029 || c == 0xFEFF) {
+        return YES;
+    }
+    return CFCharacterSetIsCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetWhitespace), c);
+}
+
+// Advances past white space and, in JSON5, comments. Fails on a block comment without an end.
+static BOOL skipIgnorable(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts) {
+    unichar *data = *buffer;
+    BOOL json5 = allowsJSON5(opts);
+
+    while (YES) {
+        if (json5 ? isJSON5Whitespace(*data) : is_utf8_whitespace(data)) {
+            data++;
+        } else if (json5 && data[0] == '/' && data[1] == '/') {
+            data += 2;
+            while (*data != '\0' && !isLineTerminator(*data)) {
+                data++;
+            }
+        } else if (json5 && data[0] == '/' && data[1] == '*') {
+            data += 2;
+            while (*data != '\0' && !(data[0] == '*' && data[1] == '/')) {
+                data++;
+            }
+            if (*data == '\0') {
+                *buffer = data;
+                setReadError(reader, @"unterminated comment");
+                return NO;
+            }
+            data += 2;
+        } else {
             break;
         }
     }
 
     *buffer = data;
-    return success;
+    return YES;
+}
+
+// Like skipIgnorable, and fails when skipping reaches the end of the document, as more must follow.
+static inline BOOL skipWhitespace(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts) {
+    unichar *start = *buffer;
+
+    if (!skipIgnorable(reader, buffer, opts)) {
+        return NO;
+    }
+    if (**buffer == '\0' && *buffer != start) {
+        setReadError(reader, @"unexpected end of document");
+        return NO;
+    }
+    return YES;
 }
 
 static inline NSDictionary *parseDictionary(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth);
 static inline NSArray *parseArray(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth);
 static inline NSString *parseString(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth);
+static NSString *parseKey(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth);
 static inline NSNumber *parseNumber(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth);
 static inline NSNumber *parseBoolean(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth);
 static inline NSNull *parseNull(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth);
@@ -267,7 +328,7 @@ static inline NSDictionary *parseDictionary(_NSJSONReader *reader, unichar **buf
     incrementBuffer(buffer); //skip '{'
 
     while (**buffer != '}') {
-        if (!skipWhitespace(reader, buffer)) {
+        if (!skipWhitespace(reader, buffer, opts)) {
             failure = JSONErrorData;
             break;
         }
@@ -276,13 +337,13 @@ static inline NSDictionary *parseDictionary(_NSJSONReader *reader, unichar **buf
             break;
         }
 
-        id key = parseObject(reader, buffer, opts, depth);
+        id key = parseKey(reader, buffer, opts, depth);
         if (key == nil) {
             failure = JSONErrorData;
             break;
         }
 
-        if (!skipWhitespace(reader, buffer)) {
+        if (!skipWhitespace(reader, buffer, opts)) {
             failure = JSONErrorData;
             break;
         }
@@ -295,7 +356,7 @@ static inline NSDictionary *parseDictionary(_NSJSONReader *reader, unichar **buf
             break;
         }
 
-        if (!skipWhitespace(reader, buffer)) {
+        if (!skipWhitespace(reader, buffer, opts)) {
             failure = JSONErrorData;
             break;
         }
@@ -306,7 +367,7 @@ static inline NSDictionary *parseDictionary(_NSJSONReader *reader, unichar **buf
             break;
         }
 
-        if (!skipWhitespace(reader, buffer)) {
+        if (!skipWhitespace(reader, buffer, opts)) {
             failure = JSONErrorData;
             break;
         }
@@ -416,7 +477,7 @@ static inline NSArray *parseArray(_NSJSONReader *reader, unichar **buffer, NSJSO
     incrementBuffer(buffer); //skip '['
 
     while (**buffer != ']') {
-        if (!skipWhitespace(reader, buffer)) {
+        if (!skipWhitespace(reader, buffer, opts)) {
             failure = JSONErrorData;
             break;
         }
@@ -431,7 +492,7 @@ static inline NSArray *parseArray(_NSJSONReader *reader, unichar **buffer, NSJSO
             break;
         }
 
-        if (!skipWhitespace(reader, buffer)) {
+        if (!skipWhitespace(reader, buffer, opts)) {
             failure = JSONErrorData;
             break;
         }
@@ -544,363 +605,494 @@ static inline void handleParseFailure(_NSJSONReader *reader, JSONError failure) 
     }
 }
 
-static inline unichar parseUnicode(_NSJSONReader *reader, unichar **buffer, BOOL *success) {
-    unichar num = 0;
-    if (success) {
-        *success = NO;
-    }
-    NSUInteger idx;
-    for (idx = 0; idx < 4; idx++) {
-        num *= 16;
-        char ch = **buffer;
-        if (ch == '\0') {
-            return 0;
-        }
-        *buffer = *buffer + 1;
-        if ('0' <= ch && ch <= '9') {
-            num += ch - '0' + 0x00;
-        } else if ('a' <= ch && ch <= 'f') {
-            num += ch - 'a' + 0x0a;
-        } else if ('A' <= ch && ch <= 'F') {
-            num += ch - 'A' + 0x0a;
-        } else {
-            return 0;
-        }
-    }
-    if (idx == 4 && success) {
-        *success = YES;
-    }
-    return num;
+typedef struct {
+    unichar *characters;
+    NSUInteger count;
+    NSUInteger capacity;
+    unichar storage[STACK_SIZE];
+} JSONCharacters;
+
+static inline void initCharacters(JSONCharacters *text) {
+    text->characters = text->storage;
+    text->count = 0;
+    text->capacity = STACK_SIZE;
 }
 
-static inline NSUInteger parseEscape(_NSJSONReader *reader, unichar **buffer, unichar *characters, NSUInteger idx) {
-    switch (incrementBuffer(buffer)) {
-        case '\\':
-            characters[idx] = '\\';
-            incrementBuffer(buffer);
-            return 1;
-        case '"':
-            characters[idx] = '"';
-            incrementBuffer(buffer);
-            return 1;
-        case '/':
-            characters[idx] = '/';
-            incrementBuffer(buffer);
-            return 1;
-        case 'b':
-            characters[idx] = '\b';
-            incrementBuffer(buffer);
-            return 1;
-        case 'f':
-            characters[idx] = '\f';
-            incrementBuffer(buffer);
-            return 1;
-        case 'n':
-            characters[idx] = '\n';
-            incrementBuffer(buffer);
-            return 1;
-        case 'r':
-            characters[idx] = '\r';
-            incrementBuffer(buffer);
-            return 1;
-        case 't':
-            characters[idx] = '\t';
-            incrementBuffer(buffer);
-            return 1;
-        case 'u':
-            if (*(*buffer + 1) == 0) {
-                return 0;
-            }
-            incrementBuffer(buffer);
-            BOOL success = NO;
-            unichar c = parseUnicode(reader, buffer, &success);
-            if (success)
-            {
-                if (is_surrogate_lead(c))
-                {
-                    if (**buffer != '\\')
-                    {
-                        return 0;
-                    }
-                    incrementBuffer(buffer);
-                    if (**buffer != 'u')
-                    {
-                        return 0;
-                    }
-                    incrementBuffer(buffer);
-                    unichar c2 = parseUnicode(reader, buffer, &success);
-                    if (!success || !is_surrogate_trail(c2))
-                    {
-                        return 0;
-                    }
-                    characters[idx] = c;
-                    characters[idx + 1] = c2;
-                    return 2;
-                }
-                else if (is_surrogate_trail(c))
-                {
-                    [reader setError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListReadCorruptError userInfo:@{
-                        NSLocalizedDescriptionKey: @"illegal surrogate code point"
-                    }]];
-                    return 0;
-                }
-                else {
-                    characters[idx] = c;
-                    return 1;
-                }
-            }
-            else
-            {
-                return 0;
-            }
-        default:
-            return 0;
+static BOOL appendCharacter(_NSJSONReader *reader, JSONCharacters *text, unichar c) {
+    if (text->count == text->capacity) {
+        NSUInteger capacity = text->capacity * 2;
+        BOOL inlineStorage = text->characters == text->storage;
+        unichar *grown = inlineStorage ? malloc(sizeof(unichar) * capacity) : realloc(text->characters, sizeof(unichar) * capacity);
+
+        if (grown == NULL) {
+            setReadError(reader, @"unable to parse document; out of memory");
+            return NO;
+        }
+        if (inlineStorage) {
+            memcpy(grown, text->storage, sizeof(unichar) * text->count);
+        }
+        text->characters = grown;
+        text->capacity = capacity;
     }
+
+    text->characters[text->count++] = c;
+    return YES;
+}
+
+// Returns a retained string and gives up the character storage.
+static NSString *createString(JSONCharacters *text, NSJSONReadingOptions opts) {
+    NSString *string;
+
+    if ((opts & NSJSONReadingMutableLeaves) != 0) {
+        string = [[NSMutableString alloc] initWithCharacters:text->characters length:text->count];
+    } else if (text->characters != text->storage) {
+        string = [[NSString alloc] initWithCharactersNoCopy:text->characters length:text->count freeWhenDone:YES];
+        text->characters = text->storage;
+    } else {
+        string = [[NSString alloc] initWithCharacters:text->characters length:text->count];
+    }
+    return string;
+}
+
+static inline void freeCharacters(JSONCharacters *text) {
+    if (text->characters != text->storage) {
+        free(text->characters);
+    }
+}
+
+static BOOL readHexCharacter(unichar **buffer, int digits, unichar *value) {
+    unichar result = 0;
+
+    for (int idx = 0; idx < digits; idx++) {
+        int digit = hexDigitValue((*buffer)[idx]);
+        if (digit < 0) {
+            return NO;
+        }
+        result = result * 16 + digit;
+    }
+
+    *buffer += digits;
+    *value = result;
+    return YES;
+}
+
+// JSON5 escapes beyond JSON's (https://spec.json5.org/#escapes). escaped points at the character after
+// the backslash.
+static BOOL appendJSON5Escape(_NSJSONReader *reader, unichar **buffer, unichar *escaped, JSONCharacters *text) {
+    unichar *data = escaped + 1;
+    unichar decoded;
+
+    switch (*escaped) {
+        case '\0':
+        case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
+            goto invalid;
+        case '0':
+            if (isDigit(*data)) {
+                goto invalid;
+            }
+            decoded = '\0';
+            break;
+        case 'v':
+            decoded = '\v';
+            break;
+        case 'x':
+            if (!readHexCharacter(&data, 2, &decoded)) {
+                goto invalid;
+            }
+            break;
+        case '\r':
+        case '\n':
+            // QUIRK: an escaped LF, CR or CRLF line terminator reads as a single LF; the JSON5 spec
+            // removes the line continuation instead. An escaped U+2028 or U+2029 is removed as the
+            // spec says. Evidence: black-box observation of NSJSONReadingJSON5Allowed on macOS 27.2.1
+            // (tier 2). Test: tests/appkit/JSON5Reading.m, "line continuation reads as LF".
+            if (*escaped == '\r' && *data == '\n') {
+                data++;
+            }
+            decoded = '\n';
+            break;
+        case 0x2028:
+        case 0x2029:
+            *buffer = data;
+            return YES;
+        default:
+            decoded = *escaped;
+            break;
+    }
+
+    *buffer = data;
+    return appendCharacter(reader, text, decoded);
+
+invalid:
+    setReadError(reader, @"unable to parse string; invalid escaping");
+    return NO;
+}
+
+// Decodes the escape sequence whose backslash *buffer points at, appends it and advances past it.
+static BOOL appendEscape(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, JSONCharacters *text) {
+    unichar *data = *buffer + 1;
+    unichar c = *data++;
+    unichar decoded;
+
+    switch (c) {
+        case '"':
+        case '\\':
+        case '/':
+            decoded = c;
+            break;
+        case 'b':
+            decoded = '\b';
+            break;
+        case 'f':
+            decoded = '\f';
+            break;
+        case 'n':
+            decoded = '\n';
+            break;
+        case 'r':
+            decoded = '\r';
+            break;
+        case 't':
+            decoded = '\t';
+            break;
+        case 'u':
+            if (!readHexCharacter(&data, 4, &decoded)) {
+                goto invalid;
+            }
+            if (is_surrogate_lead(decoded)) {
+                unichar trail;
+
+                if (data[0] != '\\' || data[1] != 'u') {
+                    goto invalid;
+                }
+                data += 2;
+                if (!readHexCharacter(&data, 4, &trail) || !is_surrogate_trail(trail)) {
+                    goto invalid;
+                }
+                if (!appendCharacter(reader, text, decoded)) {
+                    return NO;
+                }
+                decoded = trail;
+            } else if (is_surrogate_trail(decoded)) {
+                setReadError(reader, @"illegal surrogate code point");
+                return NO;
+            }
+            break;
+        default:
+            if (!allowsJSON5(opts)) {
+                goto invalid;
+            }
+            return appendJSON5Escape(reader, buffer, data - 1, text);
+    }
+
+    *buffer = data;
+    return appendCharacter(reader, text, decoded);
+
+invalid:
+    setReadError(reader, @"unable to parse string; invalid escaping");
+    return NO;
 }
 
 static inline NSString *parseString(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth) {
-    NSString *string = nil;
-    unichar stack_characters[STACK_SIZE];
-    unichar *characters = stack_characters;
-    NSUInteger count = 0;
-    NSUInteger capacity = STACK_SIZE;
-    BOOL escaped = NO;
-    JSONError failure = JSONErrorNone;
-
     if (depth <= 1 && (opts & NSJSONReadingAllowFragments) == 0) {
         return nil;
     }
 
-    incrementBuffer(buffer); // skip "
+    unichar quote = **buffer;
+    unichar *data = *buffer + 1;
+    JSONCharacters text;
+    NSString *string = nil;
 
-    while (**buffer != '\0' && **buffer != '"' && !escaped) {
-        if (**buffer == '\\') {
-            escaped = YES;
+    initCharacters(&text);
+    while (YES) {
+        unichar c = *data;
+
+        if (c == quote) {
+            string = createString(&text, opts);
+            data++;
+            break;
+        }
+        if (c == '\0') {
+            setReadError(reader, @"unterminated string literal");
+            break;
+        }
+        if (c < 0x20) {
+            setReadError(reader, @"unescaped control character in string");
+            break;
         }
 
-        if (count + 1 > STACK_SIZE &&
-            characters == stack_characters) {
-            capacity *= 2;
-            characters = malloc(sizeof(unichar) * capacity);
-            if (characters == NULL) {
-                failure = JSONErrorCatastrophic;
+        if (c == '\\') {
+            if (!appendEscape(reader, &data, opts, &text)) {
                 break;
             }
-            memcpy(characters, stack_characters, sizeof(unichar) * count);
-        } else if (count + 1 > capacity) {
-            capacity *= 2;
-            characters = realloc(characters, sizeof(unichar) * capacity);
-            if (characters == NULL) {
-                failure = JSONErrorCatastrophic;
-                break;
-            }
-        }
-
-        if (escaped) {
-            NSUInteger written = parseEscape(reader, buffer, characters, count);
-            if (written)
-            {
-                escaped = NO;
-                count += written;
-            } else {
-                failure = JSONErrorMalformedStringEscaping;
-                break;
-            }
+        } else if (appendCharacter(reader, &text, c)) {
+            data++;
         } else {
-            characters[count++] = **buffer;
-            incrementBuffer(buffer);
+            break;
         }
     }
 
-    if (**buffer == '\0')
-    {
-        failure = JSONErrorUnterminatedString;
-    }
-
-    if (!failure) {
-        incrementBuffer(buffer); // consume the "
-        if ((opts & NSJSONReadingMutableLeaves) != 0) {
-            string = [[NSMutableString alloc] initWithCharacters:characters length:count];
-        } else {
-            if (characters != stack_characters) {
-                string = [[NSString alloc] initWithCharactersNoCopy:characters length:count freeWhenDone:YES];
-                characters = NULL;
-            } else {
-                string = [[NSString alloc] initWithCharacters:characters length:count];
-            }
-        }
-    } else {
-        handleParseFailure(reader, failure);
-    }
-
-    if (characters != stack_characters && characters != NULL) {
-        free(characters);
-    }
-
+    freeCharacters(&text);
+    *buffer = data;
     return string;
 }
 
-typedef enum {
-    JSONNumberPhaseStart,
-    JSONNumberPhaseWholeNumberStart,
-    JSONNumberPhaseWholeNumberMinus,
-    JSONNumberPhaseWholeNumberZero,
-    JSONNumberPhaseWholeNumber,
-    JSONNumberPhaseFractionalNumberStart,
-    JSONNumberPhaseFractionalNumber,
-    JSONNumberPhaseExponentStart,
-    JSONNumberPhaseExponentPlusMinus,
-    JSONNumberPhaseExponent,
-    JSONNumberPhaseEnd,
-} JSONNumberPhase;
+static BOOL isIdentifierStart(const unichar *data) {
+    unichar c = *data;
 
+    if (c == '$' || c == '_' || c == '\\') {
+        return YES;
+    }
+    if (is_surrogate_lead(c) && is_surrogate_trail(data[1])) {
+        UTF32Char scalar = 0x10000 + ((c - 0xD800) << 10) + (data[1] - 0xDC00);
+        return CFCharacterSetIsLongCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetLetter), scalar);
+    }
+    return CFCharacterSetIsCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetLetter), c);
+}
+
+// QUIRK: an unquoted JSON5 key must start like an identifier (a letter, '$', '_' or an escape), but
+// then runs to the next white space, ':' or comment start, so it may hold characters such as '-',
+// '.', ',' or brackets that ECMAScript identifiers exclude. Escapes in it are decoded. The JSON5 spec
+// allows identifier characters only. Evidence: black-box observation of NSJSONReadingJSON5Allowed on
+// macOS 27.2.1 (tier 2). Test: tests/appkit/JSON5Reading.m, "unquoted key runs to the colon".
+static NSString *parseIdentifierKey(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts) {
+    unichar *data = *buffer;
+    JSONCharacters text;
+    NSString *key = nil;
+
+    if (!isIdentifierStart(data)) {
+        setReadError(reader, @"invalid first character in unquoted object key");
+        return nil;
+    }
+
+    initCharacters(&text);
+    while (YES) {
+        unichar c = *data;
+
+        if (c == ':' || isJSON5Whitespace(c) || (c == '/' && (data[1] == '/' || data[1] == '*'))) {
+            key = createString(&text, opts);
+            break;
+        }
+        if (c == '\0') {
+            setReadError(reader, @"unexpected end of document");
+            break;
+        }
+        if (c < 0x20) {
+            setReadError(reader, @"unescaped control character in object key");
+            break;
+        }
+
+        if (c == '\\') {
+            if (!appendEscape(reader, &data, opts, &text)) {
+                break;
+            }
+        } else if (appendCharacter(reader, &text, c)) {
+            data++;
+        } else {
+            break;
+        }
+    }
+
+    freeCharacters(&text);
+    *buffer = data;
+    return key;
+}
+
+static NSString *parseKey(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth) {
+    unichar c = **buffer;
+
+    if (c == '"' || (c == '\'' && allowsJSON5(opts))) {
+        return parseString(reader, buffer, opts, depth + 1);
+    }
+    if (allowsJSON5(opts)) {
+        return parseIdentifierKey(reader, buffer, opts);
+    }
+
+    setReadError(reader, @"object key is not a string");
+    return nil;
+}
+
+// Integers that fit 64 bits read as long long, or unsigned long long above LLONG_MAX. Returns nil for a
+// negative magnitude beyond LLONG_MIN.
+static NSNumber *createIntegerNumber(uint64_t magnitude, BOOL negative) {
+    if (!negative) {
+        if (magnitude <= LLONG_MAX) {
+            return [[NSNumber alloc] initWithLongLong:(long long)magnitude];
+        }
+        return [[NSNumber alloc] initWithUnsignedLongLong:magnitude];
+    }
+
+    if (magnitude > (uint64_t)LLONG_MAX + 1) {
+        return nil;
+    }
+    return [[NSNumber alloc] initWithLongLong:magnitude == (uint64_t)LLONG_MAX + 1 ? LLONG_MIN : -(long long)magnitude];
+}
+
+static NSNumber *parseHexNumber(_NSJSONReader *reader, unichar **buffer, unichar *digits, BOOL negative) {
+    unichar *data = digits;
+    uint64_t magnitude = 0;
+    int digit;
+
+    while ((digit = hexDigitValue(*data)) >= 0) {
+        if (magnitude > UINT64_MAX >> 4) {
+            setReadError(reader, @"number is out of range");
+            return nil;
+        }
+        magnitude = magnitude << 4 | digit;
+        data++;
+    }
+    if (data == digits) {
+        setReadError(reader, @"unable to parse number");
+        return nil;
+    }
+
+    NSNumber *number = createIntegerNumber(magnitude, negative);
+    if (number == nil) {
+        setReadError(reader, @"number is out of range");
+        return nil;
+    }
+    *buffer = data;
+    return number;
+}
+
+// Decimal digits a double holds exactly enough to round-trip; longer numbers read as NSDecimalNumber.
+#define DOUBLE_SIGNIFICANT_DIGITS 17
+
+static NSNumber *createDecimalNumber(unichar *start, unichar *end) {
+    NSString *text = [[NSString alloc] initWithCharacters:start length:end - start];
+    NSDecimalNumber *number = [[NSDecimalNumber alloc] initWithString:text];
+
+    [text release];
+    if ([number isEqualToNumber:[NSDecimalNumber notANumber]]) {
+        [number release];
+        return nil;
+    }
+    return number;
+}
+
+static NSNumber *createDoubleNumber(unichar *start, unichar *end) {
+    char stackText[64];
+    NSUInteger length = end - start;
+    char *text = length < sizeof(stackText) ? stackText : malloc(length + 1);
+
+    if (text == NULL) {
+        return nil;
+    }
+    for (NSUInteger idx = 0; idx < length; idx++) {
+        text[idx] = (char)start[idx];
+    }
+    text[length] = '\0';
+
+    double value = strtod_l(text, NULL, LC_C_LOCALE);
+    if (text != stackText) {
+        free(text);
+    }
+    if (isinf(value)) {
+        return nil;
+    }
+    return [[NSNumber alloc] initWithDouble:value];
+}
+
+// Strict JSON numbers follow RFC 8259 section 6. JSON5 adds a leading '+', hexadecimal integers,
+// Infinity, NaN and a leading or trailing decimal point (https://spec.json5.org/#numbers).
 static inline NSNumber *parseNumber(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth) {
     if (depth <= 1 && (opts & NSJSONReadingAllowFragments) == 0) {
         return nil;
     }
 
-    JSONNumberPhase phase = JSONNumberPhaseStart;
-    unichar *last = NULL;
-    BOOL negativeMantissa = NO;
-    uint64_t mantissa = 0;
-    BOOL negativeExponent = NO;
-    BOOL hasExponent = NO;
-    short exponent = 0;
-    short fraction = 0;
-    BOOL floatingPoint = NO;
+    BOOL json5 = allowsJSON5(opts);
+    unichar *start = *buffer;
+    unichar *data = start;
+    BOOL negative = NO;
 
-    while (true) {
-        switch (phase) {
+    if (*data == '-' || (json5 && *data == '+')) {
+        negative = *data == '-';
+        data++;
+    }
 
-            case JSONNumberPhaseStart:
-                if (**buffer == '-') {
-                    phase = JSONNumberPhaseWholeNumberMinus;
-                    negativeMantissa = YES;
-                    break;
-                }
-                // FALL THROUGH!
-            case JSONNumberPhaseWholeNumberMinus:
-                if (**buffer == '0') {
-                    phase = JSONNumberPhaseWholeNumberZero;
-                    break;
-                } else if ('1' <= **buffer && **buffer <= '9') {
-                    phase = JSONNumberPhaseWholeNumber;
-                    mantissa *= 10;
-                    mantissa += **buffer - '0';
-                    break;
-                } else {
-                    [reader setError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListReadCorruptError userInfo:@{
-                        NSLocalizedDescriptionKey: @"unable to parse number"
-                    }]];
-                    return nil;
-                }
+    if (json5 && matchLiteral(data, "Infinity")) {
+        *buffer = data + strlen("Infinity");
+        return [[NSNumber alloc] initWithDouble:negative ? -INFINITY : INFINITY];
+    }
+    if (json5 && matchLiteral(data, "NaN")) {
+        *buffer = data + strlen("NaN");
+        return [[NSNumber alloc] initWithDouble:NAN];
+    }
+    if (json5 && data[0] == '0' && (data[1] == 'x' || data[1] == 'X')) {
+        return parseHexNumber(reader, buffer, data + 2, negative);
+    }
 
+    unichar *integer = data;
+    while (isDigit(*data)) {
+        data++;
+    }
+    NSUInteger integerDigits = data - integer;
 
-
-            case JSONNumberPhaseExponentStart:
-                if (**buffer == '+' || **buffer == '-') {
-                    phase = JSONNumberPhaseExponentPlusMinus;
-                    negativeExponent = (**buffer == '-');
-                    break;
-                }
-                // FALL THROUGH!
-            case JSONNumberPhaseFractionalNumberStart:
-                // FALL THROUGH!
-            case JSONNumberPhaseExponentPlusMinus:
-                if (!('0' <= **buffer && **buffer <= '9')) {
-                    [reader setError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListReadCorruptError userInfo:@{
-                        NSLocalizedDescriptionKey: @"unable to parse number"
-                    }]];
-                    return nil;
-                } else {
-                    if (phase == JSONNumberPhaseFractionalNumberStart) {
-                        phase = JSONNumberPhaseFractionalNumber;
-                    } else {
-                        phase = JSONNumberPhaseExponent;
-                        exponent *= 10;
-                        exponent += **buffer - '0';
-                        break;
-                    }
-                }
-
-
-
-            case JSONNumberPhaseWholeNumberZero:
-            case JSONNumberPhaseWholeNumber:
-                if (**buffer == '.') {
-                    phase = JSONNumberPhaseFractionalNumberStart;
-                    break;
-                }
-                // FALL THROUGH!
-            case JSONNumberPhaseFractionalNumber:
-                if (**buffer == 'e' || **buffer == 'E') {
-                    phase = JSONNumberPhaseExponentStart;
-                    break;
-                }
-                // FALL THROUGH!
-            case JSONNumberPhaseExponent:
-                if (!('0' <= **buffer && **buffer <= '9') ||
-                    phase == JSONNumberPhaseWholeNumberZero) {
-                    phase = JSONNumberPhaseEnd;
-                    *buffer = last;
-                } else if (('0' <= **buffer && **buffer <= '9') &&
-                           phase == JSONNumberPhaseExponent) {
-                    exponent *= 10;
-                    exponent += **buffer - '0';
-                    hasExponent = YES;
-                } else if (('0' <= **buffer && **buffer <= '9') &&
-                           phase == JSONNumberPhaseFractionalNumber) {
-                    mantissa *= 10;
-                    mantissa += **buffer - '0';
-                    fraction ++;
-                    floatingPoint = YES;
-                } else if (('0' <= **buffer && **buffer <= '9') &&
-                           phase == JSONNumberPhaseWholeNumber) {
-                    mantissa *= 10;
-                    mantissa += **buffer - '0';
-                }
-                // FALL THROUGH!
-            case JSONNumberPhaseEnd:
-                break;
-
-
-            default:
-                [reader setError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListReadCorruptError userInfo:@{
-                    NSLocalizedDescriptionKey: @"unhandle number transition; likely invalid number"
-                }]];
-                return nil;
+    NSUInteger fractionDigits = 0;
+    BOOL hasFraction = *data == '.';
+    if (hasFraction) {
+        unichar *fraction = ++data;
+        while (isDigit(*data)) {
+            data++;
         }
-        last = *buffer;
-        incrementBuffer(buffer);
-        if (phase == JSONNumberPhaseEnd) {
-            break;
+        fractionDigits = data - fraction;
+    }
+
+    BOOL hasExponent = *data == 'e' || *data == 'E';
+    if (hasExponent) {
+        data++;
+        if (*data == '+' || *data == '-') {
+            data++;
+        }
+        if (!isDigit(*data)) {
+            setReadError(reader, @"unable to parse number");
+            return nil;
+        }
+        while (isDigit(*data)) {
+            data++;
         }
     }
-    if (hasExponent || floatingPoint) {
-        return [[NSDecimalNumber alloc] initWithMantissa:mantissa exponent:exponent * (negativeExponent ? -1 : 1) - fraction isNegative:negativeMantissa];
-    } else if (negativeMantissa) {
-        return [[NSNumber alloc] initWithLongLong:-mantissa];
-    } else {
-        return [[NSNumber alloc] initWithUnsignedLongLong:mantissa];
-    }
-}
 
-static inline int unichar_strncasecmp(const char *str, unichar *ustr, int len) {
-    for (int i = 0; i < len; i++)
-    {
-        if (*ustr == 0) {
-            return -1;
+    BOOL validDigits = json5 ? (integerDigits > 0 || fractionDigits > 0) : (integerDigits > 0 && (!hasFraction || fractionDigits > 0));
+    if (!validDigits) {
+        setReadError(reader, @"unable to parse number");
+        return nil;
+    }
+    if (integerDigits > 1 && *integer == '0') {
+        setReadError(reader, @"number with a leading zero");
+        return nil;
+    }
+    *buffer = data;
+
+    NSNumber *number = nil;
+    BOOL integral = fractionDigits == 0 && !hasExponent;
+    if (integral) {
+        uint64_t magnitude = 0;
+        BOOL overflow = NO;
+
+        for (unichar *digit = integer; digit < integer + integerDigits && !overflow; digit++) {
+            overflow = magnitude > (UINT64_MAX - (*digit - '0')) / 10;
+            magnitude = magnitude * 10 + (*digit - '0');
         }
-        if (str[i] > ustr[i])
-        {
-            return -1;
-        }
-        else if (str[i] < ustr[i])
-        {
-            return 1;
+        if (!overflow) {
+            number = createIntegerNumber(magnitude, negative);
         }
     }
-    return 0;
+
+    if (number == nil) {
+        BOOL leadingZero = integerDigits == 1 && *integer == '0';
+        NSUInteger significantDigits = integerDigits - (leadingZero ? 1 : 0) + fractionDigits;
+
+        if (significantDigits > DOUBLE_SIGNIFICANT_DIGITS) {
+            number = createDecimalNumber(start, data);
+        } else {
+            number = createDoubleNumber(start, data);
+        }
+    }
+    if (number == nil) {
+        setReadError(reader, @"number is out of range");
+    }
+    return number;
 }
 
 static inline NSNumber *parseBoolean(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth) {
@@ -908,17 +1100,15 @@ static inline NSNumber *parseBoolean(_NSJSONReader *reader, unichar **buffer, NS
         return nil;
     }
 
-    if (unichar_strncasecmp("true", *buffer, 4) == 0) {
+    if (matchLiteral(*buffer, "true")) {
         *buffer = *buffer + 4;
         return @YES;
-    } else if (unichar_strncasecmp("false", *buffer, 5) == 0) {
+    } else if (matchLiteral(*buffer, "false")) {
         *buffer = *buffer + 5;
         return @NO;
     }
 
-    [reader setError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListReadCorruptError userInfo:@{
-        NSLocalizedDescriptionKey: @"unable to parse boolean"
-    }]];
+    setReadError(reader, @"unable to parse boolean");
     return nil;
 }
 
@@ -927,44 +1117,37 @@ static inline NSNull *parseNull(_NSJSONReader *reader, unichar **buffer, NSJSONR
         return nil;
     }
 
-    if (unichar_strncasecmp("null", *buffer, 4) == 0) {
+    if (matchLiteral(*buffer, "null")) {
         *buffer = *buffer + 4;
         return [NSNull null];
     }
 
-    [reader setError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSPropertyListReadCorruptError userInfo:@{
-        NSLocalizedDescriptionKey: @"unable to parse null element"
-    }]];
+    setReadError(reader, @"unable to parse null element");
     return nil;
 }
 
 static inline id parseObject(_NSJSONReader *reader, unichar **buffer, NSJSONReadingOptions opts, NSUInteger depth) {
-    id obj = nil;
     switch (**buffer) {
         case '[':
-            obj = parseArray(reader, buffer, opts, depth + 1);
-            break;
+            return parseArray(reader, buffer, opts, depth + 1);
         case '{':
-            obj = parseDictionary(reader, buffer, opts, depth + 1);
-            break;
+            return parseDictionary(reader, buffer, opts, depth + 1);
         case '"':
-            obj = parseString(reader, buffer, opts, depth + 1);
+            return parseString(reader, buffer, opts, depth + 1);
+        case '\'':
+            if (allowsJSON5(opts)) {
+                return parseString(reader, buffer, opts, depth + 1);
+            }
             break;
         case 'n':
-            obj = parseNull(reader, buffer, opts, depth + 1);
-            break;
+            return parseNull(reader, buffer, opts, depth + 1);
         case 't':
-        case 'T':
         case 'f':
-        case 'F':
-            obj = parseBoolean(reader, buffer, opts, depth + 1);
+            return parseBoolean(reader, buffer, opts, depth + 1);
         case '\0':
-            break;
-        default:
-            obj = parseNumber(reader, buffer, opts, depth + 1);
-            break;
+            return nil;
     }
-    return obj;
+    return parseNumber(reader, buffer, opts, depth + 1);
 }
 
 - (id)parseUTF8JSONData:(NSData *)data skipBytes:(NSUInteger)skip options:(NSJSONReadingOptions)opts
@@ -989,7 +1172,7 @@ static inline id parseObject(_NSJSONReader *reader, unichar **buffer, NSJSONRead
             [str getCharacters:jsonData range:NSMakeRange(0, [str length])];
             jsonData[[str length]] = '\0';
             jsonData += skip;
-            if (!skipWhitespace(self, &jsonData))
+            if (!skipWhitespace(self, &jsonData, opts))
             {
                 break;
             }
@@ -1012,10 +1195,12 @@ static inline id parseObject(_NSJSONReader *reader, unichar **buffer, NSJSONRead
                 }
                 break;
             }
-            // Only whitespace may follow the top-level value.
-            while (*jsonData != '\0' && is_utf8_whitespace(jsonData))
+            // Only white space, and comments in JSON5, may follow the top-level value.
+            if (!skipIgnorable(self, &jsonData, opts))
             {
-                jsonData++;
+                [jsonObject release];
+                jsonObject = nil;
+                break;
             }
             if (*jsonData != '\0')
             {

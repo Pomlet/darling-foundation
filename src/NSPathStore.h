@@ -4,6 +4,7 @@
 #import <Foundation/NSPathUtilities.h>
 #import <dispatch/dispatch.h>
 #import <alloca.h>
+#include <sys/stat.h>
 
 #define BUG_COMPLIANT_PATH_MAX 1024
 
@@ -94,6 +95,25 @@ static inline NSUInteger _NSExpandTildeInPath(unichar *buffer, NSUInteger length
     return homeLen + length - 1;
 }
 
+// Paths below /private that also exist without that prefix (such as /private/tmp, reached through the /tmp link)
+// are reported in the short form, as stringByStandardizingPath and stringByResolvingSymlinksInPath document.
+static inline NSString *_NSPathByRemovingPrivatePrefix(NSString *path)
+{
+    static NSString *const prefix = @"/private/";
+    if (![path hasPrefix:prefix])
+    {
+        return path;
+    }
+
+    NSString *shortPath = [path substringFromIndex:[prefix length] - 1];
+    struct stat st;
+    if (stat([shortPath fileSystemRepresentation], &st) != 0)
+    {
+        return path;
+    }
+    return shortPath;
+}
+
 static NSString *_NSStandardizePathUsingCache(NSString *self, BOOL useCache)
 {
     static NSCache *standardizedPathCache = nil;
@@ -108,7 +128,7 @@ static NSString *_NSStandardizePathUsingCache(NSString *self, BOOL useCache)
         result = [standardizedPathCache objectForKey:self];
         if (result != nil)
         {
-            return result;
+            return _NSPathByRemovingPrivatePrefix(result);
         }
     }
     NSUInteger capacity = MAX([self length], BUG_COMPLIANT_PATH_MAX);
@@ -155,7 +175,7 @@ static NSString *_NSStandardizePathUsingCache(NSString *self, BOOL useCache)
         [standardizedPathCache setObject:result forKey:key cost:length];
         [key release];
     }
-    return result;
+    return _NSPathByRemovingPrivatePrefix(result);
 }
 
 #pragma clang diagnostic pop

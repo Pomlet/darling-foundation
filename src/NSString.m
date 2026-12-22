@@ -20,6 +20,7 @@
 #include <Block.h>
 #import <Foundation/NSRegularExpression.h>
 #import "NSStringInternal.h"
+#import "NSPathStore.h"
 #import <Foundation/NSURL.h>
 #import "_NSFileIO.h"
 
@@ -1298,7 +1299,7 @@ SINGLETON_RR()
     rv = [NSString stringWithUTF8String: resolved];
     free(resolved);
 
-    return rv ?: self;
+    return rv ? _NSPathByRemovingPrivatePrefix(rv) : self;
 }
 
 - (NSString *)stringByAppendingString:(NSString *)str

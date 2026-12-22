@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSArray.h>
+#import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSInvocation.h>
 #import <Foundation/NSNotificationCenter.h>
@@ -25,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSString.h>
 #import <Foundation/NSUndoGroup.h>
 #import <Foundation/NSUndoManager.h>
+#import <Foundation/NSValue.h>
 #import <objc/runtime.h>
 
 static char UndoObjectKey;
@@ -41,6 +43,10 @@ NSString *const NSUndoManagerDidOpenUndoGroupNotification =
         @"NSUndoManagerDidOpenUndoGroupNotification";
 NSString *const NSUndoManagerWillCloseUndoGroupNotification =
         @"NSUndoManagerWillCloseUndoGroupNotification";
+NSString *const NSUndoManagerDidCloseUndoGroupNotification =
+        @"NSUndoManagerDidCloseUndoGroupNotification";
+NSString *const NSUndoManagerGroupIsDiscardableKey =
+        @"NSUndoManagerGroupIsDiscardableKey";
 NSString *const NSUndoManagerWillUndoChangeNotification =
         @"NSUndoManagerWillUndoChangeNotification";
 NSString *const NSUndoManagerDidUndoChangeNotification =
@@ -171,6 +177,8 @@ NSString *const NSUndoManagerDidRedoChangeNotification =
 - (void) endUndoGrouping {
     NSMutableArray *stack = nil;
     NSUndoGroup *parentGroup = [[_currentGroup parentGroup] retain];
+    BOOL postDidClose = NO;
+    NSDictionary *didCloseInfo = nil;
 
     if (_currentGroup == nil)
         [NSException raise: NSInternalInconsistencyException
@@ -188,6 +196,10 @@ NSString *const NSUndoManagerDidRedoChangeNotification =
                     postNotificationName:
                             NSUndoManagerWillCloseUndoGroupNotification
                                   object: self];
+            postDidClose = YES;
+            if ([_currentGroup isDiscardable])
+                didCloseInfo = [NSDictionary dictionaryWithObject: [NSNumber numberWithBool: YES]
+                                                           forKey: NSUndoManagerGroupIsDiscardableKey];
 
         case NSUndoManagerRedoing:
             stack = _undoStack;
@@ -203,13 +215,20 @@ NSString *const NSUndoManagerDidRedoChangeNotification =
             if ([stack count] > _levelsOfUndo)
                 [stack removeObjectAtIndex: 0];
     } else {
-        // a nested group was closed. fold its invocations into its parent,
+        // a nested group was closed. fold its invocations and action state into its parent,
         // preserving the order for future changes on the parent.
+        [parentGroup foldActionStateOfNestedGroup: _currentGroup];
         [parentGroup addInvocationsFromArray: [_currentGroup invocations]];
     }
 
     [_currentGroup release];
     _currentGroup = parentGroup;
+
+    if (postDidClose)
+        [[NSNotificationCenter defaultCenter]
+                postNotificationName: NSUndoManagerDidCloseUndoGroupNotification
+                              object: self
+                            userInfo: didCloseInfo];
 }
 
 - (NSInteger) groupingLevel {
@@ -506,6 +525,64 @@ NSString *const NSUndoManagerDidRedoChangeNotification =
         [_redoStack removeAllObjects];
 }
 
+
+- (NSUInteger) undoCount {
+    return [_undoStack count];
+}
+
+- (NSUInteger) redoCount {
+    return [_redoStack count];
+}
+
+// While undoing, the open group records the redo action; otherwise it records the next undo action.
+- (NSUndoGroup *) _undoActionGroup {
+    if (_state != NSUndoManagerUndoing && _currentGroup != nil)
+        return _currentGroup;
+    return [_undoStack lastObject];
+}
+
+- (NSUndoGroup *) _redoActionGroup {
+    if (_state == NSUndoManagerUndoing && _currentGroup != nil)
+        return _currentGroup;
+    return [_redoStack lastObject];
+}
+
+// QUIRK: setActionIsDiscardable: and setActionUserInfoValue:forKey: raise NSInternalInconsistencyException when
+// no undo group is open; the documentation only says they apply to the current group. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2), recorded with upstream Darling foundation #226.
+// Test: tests/appkit/UndoActionState.m, "action state needs an open group".
+- (void) _requireOpenGroup: (SEL) selector {
+    if (_currentGroup == nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[NSUndoManager %@] needs an open undo group", NSStringFromSelector(selector)];
+}
+
+- (void) setActionIsDiscardable: (BOOL) discardable {
+    [self _requireOpenGroup: _cmd];
+    [_currentGroup setDiscardable: discardable];
+}
+
+- (BOOL) undoActionIsDiscardable {
+    return [[self _undoActionGroup] isDiscardable];
+}
+
+- (BOOL) redoActionIsDiscardable {
+    return [[self _redoActionGroup] isDiscardable];
+}
+
+- (void) setActionUserInfoValue: (id) value forKey: (NSUndoManagerUserInfoKey) key {
+    [self _requireOpenGroup: _cmd];
+    if (key != nil)
+        [_currentGroup setActionUserInfoValue: value forKey: key];
+}
+
+- (id) undoActionUserInfoValueForKey: (NSUndoManagerUserInfoKey) key {
+    return key ? [[self _undoActionGroup] actionUserInfoValueForKey: key] : nil;
+}
+
+- (id) redoActionUserInfoValueForKey: (NSUndoManagerUserInfoKey) key {
+    return key ? [[self _redoActionGroup] actionUserInfoValueForKey: key] : nil;
+}
 @end
 
 // A block-based undo action. Undo groups only send -invoke and -target to what

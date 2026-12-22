@@ -29,6 +29,11 @@ FOUNDATION_EXPORT NSString *const NSUndoManagerCheckpointNotification;
 
 FOUNDATION_EXPORT NSString *const NSUndoManagerDidOpenUndoGroupNotification;
 FOUNDATION_EXPORT NSString *const NSUndoManagerWillCloseUndoGroupNotification;
+FOUNDATION_EXPORT NSString *const NSUndoManagerDidCloseUndoGroupNotification;
+
+typedef NSString *NSUndoManagerUserInfoKey;
+// In the user info of NSUndoManagerDidCloseUndoGroupNotification: YES when the closed group is discardable.
+FOUNDATION_EXPORT NSUndoManagerUserInfoKey const NSUndoManagerGroupIsDiscardableKey;
 
 FOUNDATION_EXPORT NSString *const NSUndoManagerWillUndoChangeNotification;
 FOUNDATION_EXPORT NSString *const NSUndoManagerDidUndoChangeNotification;
@@ -99,4 +104,15 @@ FOUNDATION_EXPORT NSString *const NSUndoManagerDidRedoChangeNotification;
 - (NSString *) redoMenuTitleForUndoActionName: (NSString *) name;
 
 - (void) clearRedoStackIfStateIsNormal;
+
+- (NSUInteger) undoCount;
+- (NSUInteger) redoCount;
+
+// Both setters apply to the open undo group and raise NSInternalInconsistencyException without one.
+- (void) setActionIsDiscardable: (BOOL) discardable;
+- (BOOL) undoActionIsDiscardable;
+- (BOOL) redoActionIsDiscardable;
+- (void) setActionUserInfoValue: (id) value forKey: (NSUndoManagerUserInfoKey) key;
+- (id) undoActionUserInfoValueForKey: (NSUndoManagerUserInfoKey) key;
+- (id) redoActionUserInfoValueForKey: (NSUndoManagerUserInfoKey) key;
 @end

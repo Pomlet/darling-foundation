@@ -19,8 +19,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // Original - David Young <daver@geeks.org>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSDictionary.h>
 #import <Foundation/NSInvocation.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSValue.h>
 #import <Foundation/NSUndoGroup.h>
 
 @implementation NSUndoGroup
@@ -39,6 +41,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dealloc {
     [_parentGroup release];
     [_invocations release];
+    [_discardable release];
+    [_actionUserInfo release];
 
     [super dealloc];
 }
@@ -74,6 +78,44 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [[_invocations lastObject] invoke];
         [_invocations removeLastObject];
     }
+}
+
+- (BOOL) isDiscardable {
+    return [_discardable boolValue];
+}
+
+- (void) setDiscardable: (BOOL) discardable {
+    [_discardable release];
+    _discardable = [[NSNumber alloc] initWithBool: discardable];
+}
+
+- (id) actionUserInfoValueForKey: (NSString *) key {
+    return [_actionUserInfo objectForKey: key];
+}
+
+- (void) setActionUserInfoValue: (id) value forKey: (NSString *) key {
+    if (value == nil) {
+        [_actionUserInfo removeObjectForKey: key];
+        return;
+    }
+
+    if (_actionUserInfo == nil)
+        _actionUserInfo = [[NSMutableDictionary alloc] init];
+    [_actionUserInfo setObject: value forKey: key];
+}
+
+- (void) foldActionStateOfNestedGroup: (NSUndoGroup *) group {
+    if ([group->_invocations count] > 0) {
+        if ([_invocations count] == 0 && _discardable == nil) {
+            if (group->_discardable != nil)
+                [self setDiscardable: [group isDiscardable]];
+        } else if ([self isDiscardable] && ![group isDiscardable]) {
+            [self setDiscardable: NO];
+        }
+    }
+
+    for (NSString *key in group->_actionUserInfo)
+        [self setActionUserInfoValue: [group->_actionUserInfo objectForKey: key] forKey: key];
 }
 
 - (NSString *) description {

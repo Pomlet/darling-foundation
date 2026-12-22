@@ -19,11 +19,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSObject.h>
 
-@class NSArray, NSMutableArray, NSInvocation;
+@class NSArray, NSMutableArray, NSMutableDictionary, NSInvocation, NSNumber, NSString;
 
 @interface NSUndoGroup : NSObject {
     NSUndoGroup *_parentGroup;
     NSMutableArray *_invocations;
+    NSNumber *_discardable;
+    NSMutableDictionary *_actionUserInfo;
 }
 
 + (NSUndoGroup *) undoGroupWithParentGroup: (NSUndoGroup *) parentGroup;
@@ -38,5 +40,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) removeInvocationsWithTarget: (id) target;
 
 - (void) invokeInvocations;
+
+// The action state the undo manager's setActionIsDiscardable: and setActionUserInfoValue:forKey: record.
+- (BOOL) isDiscardable;
+- (void) setDiscardable: (BOOL) discardable;
+- (id) actionUserInfoValueForKey: (NSString *) key;
+- (void) setActionUserInfoValue: (id) value forKey: (NSString *) key;
+
+// Merges the state of a closed nested group into this, its parent: the parent stays discardable only if every
+// group that registered changes in it is, and the nested group's user info values replace the parent's.
+- (void) foldActionStateOfNestedGroup: (NSUndoGroup *) group;
 
 @end

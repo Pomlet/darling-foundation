@@ -845,8 +845,28 @@ SINGLETON_RR()
     return [self initWithBytes:nullTerminatedCString length:strlen(nullTerminatedCString) encoding:encoding];
 }
 
+// Observed on macOS 27.2.1: the URL reading initializers answer a nil URL with nil and
+// NSFileReadUnsupportedSchemeError instead of raising as NSData does.
+static BOOL NSStringRejectNilURL(NSURL *url, NSError **error)
+{
+    if (url != nil)
+    {
+        return NO;
+    }
+    if (error != NULL)
+    {
+        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError userInfo:nil];
+    }
+    return YES;
+}
+
 - (id)initWithContentsOfURL:(NSURL *)url encoding:(NSStringEncoding)enc error:(NSError **)error
 {
+    if (NSStringRejectNilURL(url, error))
+    {
+        [self release];
+        return nil;
+    }
     if ([url isFileURL])
     {
         return [self initWithContentsOfFile:[url path] encoding:enc error:error];
@@ -1036,6 +1056,11 @@ SINGLETON_RR()
 
 - (id)initWithContentsOfURL:(NSURL *)url usedEncoding:(NSStringEncoding *)enc error:(NSError **)error
 {
+    if (NSStringRejectNilURL(url, error))
+    {
+        [self release];
+        return nil;
+    }
     if ([url isFileURL])
     {
         NSUInteger length = 0;
